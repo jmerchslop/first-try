@@ -35,6 +35,7 @@ var _banner_likes: Label
 var _tape: VBoxContainer
 var _tape_chain: Label
 var _tape_math: Label
+var _tape_chain_font_size := 28
 
 
 func _ready() -> void:
@@ -121,6 +122,20 @@ func likes() -> int:
 	return _player.likes() if _player != null else 0
 
 
+func tape_chain_font_size() -> int:
+	return _tape_chain_font_size
+
+
+func _fit_tape_chain() -> void:
+	var width := _tape.offset_right - _tape.offset_left
+	_tape_chain_font_size = 28
+	for size in [28, 24, 20, 16]:
+		_tape_chain_font_size = size
+		_tape_chain.add_theme_font_size_override("font_size", size)
+		if _tape_chain.get_minimum_size().x <= width:
+			return
+
+
 func _refresh_tape() -> void:
 	if _tape == null or _player == null:
 		return
@@ -131,6 +146,7 @@ func _refresh_tape() -> void:
 		_tape_math.text = ""
 		return
 	_tape_chain.text = _player.tape_chain_text()
+	_fit_tape_chain()
 	_tape_math.text = _player.tape_math_text()
 
 

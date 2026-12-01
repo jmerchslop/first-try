@@ -146,7 +146,7 @@ func tape_visible() -> bool:
 		return false
 	if _clip.round_over:
 		return _tricks.chain_text() != ""
-	return _tricks.has_spin()
+	return _tricks.has_trick()
 
 
 func tape_chain_text() -> String:

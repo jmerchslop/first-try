@@ -87,7 +87,7 @@ func _test_reverse() -> void:
 	fresh.add_yaw_degrees(-200.0)
 	fresh.add_yaw_degrees(-160.0)
 	fresh.settle_kill(1, false, 0.0)
-	_expect_row(fresh, "360 + NO-SCOPE", "900 x 2", 900, 2, 1800, "reverse into one 360 no-scope")
+	_expect_row(fresh, "SWITCHBACK + 360 + NO-SCOPE", "1250 x 3", 1250, 3, 3750, "reverse into a switchback and a 360")
 
 
 func _test_ground_yaw() -> void:
@@ -221,8 +221,9 @@ func _spin_scope(degrees: float, held: bool, hold_s: float, kills: int) -> Trick
 func _stale_360s() -> TrickTracker:
 	var tracker := _air_tracker()
 	tracker.add_yaw_degrees(400.0)
-	tracker.add_yaw_degrees(-20.0)
-	tracker.add_yaw_degrees(-340.0)
+	tracker.add_yaw_degrees(-50.0)
+	tracker.add_yaw_degrees(20.0)
+	tracker.add_yaw_degrees(340.0)
 	tracker.settle_kill(1, false, 0.0)
 	return tracker
 
@@ -230,8 +231,9 @@ func _stale_360s() -> TrickTracker:
 func _360_then_720() -> TrickTracker:
 	var tracker := _air_tracker()
 	tracker.add_yaw_degrees(400.0)
-	tracker.add_yaw_degrees(-20.0)
-	tracker.add_yaw_degrees(-700.0)
+	tracker.add_yaw_degrees(-50.0)
+	tracker.add_yaw_degrees(20.0)
+	tracker.add_yaw_degrees(700.0)
 	tracker.settle_kill(1, false, 0.0)
 	return tracker
 

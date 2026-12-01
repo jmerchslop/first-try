@@ -1,7 +1,7 @@
 class_name TrickTracker
 extends RefCounted
 
-## Spins and the killing shot's scope tier. Likes are paid once, on the kill.
+## Spins, switchbacks, and the killing shot's scope tier. Likes are paid once, on the kill.
 
 const SPIN_360_BASE := 300
 const SPIN_720_BASE := 700
@@ -13,6 +13,10 @@ const STALE_MULT := 0.5
 const QUICKSCOPE_WINDOW_S := 0.30
 const SPIN_REVERSE_DEADZONE_DEG := 20.0
 const COLLATERAL_EXTRA_MULT := 1.0
+const SWITCHBACK_BASE := 350
+const SWITCHBACK_MIN_PRIOR_DEG := 180.0
+const SWITCHBACK_REVERSE_DEG := 90.0
+const LABEL_SWITCHBACK := "SWITCHBACK"
 
 const LABEL_360 := "360"
 const LABEL_720 := "720"
@@ -21,11 +25,12 @@ const LABEL_NO_SCOPE := "NO-SCOPE"
 const LABEL_QUICKSCOPE := "QUICKSCOPE"
 const LABEL_HARD_SCOPE := "HARD-SCOPE"
 
-var _spin_ids: PackedStringArray = PackedStringArray()
-var _spin_bases: Array[int] = []
-var _segment_deg: float = 0.0
-var _segment_sign: int = 0
-var _wobble_deg: float = 0.0
+var _chain: PackedStringArray = PackedStringArray()
+var _live_idx: int = -1
+var _sign: int = 0
+var _net: float = 0.0
+var _peak: float = 0.0
+var _switchback_pending: bool = false
 var _airborne: bool = false
 var _settled: bool = false
 var _scope_id: String = ""
@@ -46,23 +51,25 @@ func add_yaw_degrees(delta_deg: float) -> void:
 		return
 	var incoming_sign := 1 if delta_deg > 0.0 else -1
 	var amount := absf(delta_deg)
-	if _segment_sign == 0:
-		_segment_sign = incoming_sign
-		_segment_deg = amount
-		_wobble_deg = 0.0
-		return
-	if incoming_sign == _segment_sign:
-		_wobble_deg = 0.0
-		_segment_deg += amount
-		return
-	_wobble_deg += amount
-	if _wobble_deg + 0.0001 < SPIN_REVERSE_DEADZONE_DEG:
-		return
-	var against := _wobble_deg
-	_bank_open_segment()
-	_segment_sign = incoming_sign
-	_segment_deg = against
-	_wobble_deg = 0.0
+	if _sign == 0:
+		_sign = incoming_sign
+		_net = amount
+		_peak = _net
+	else:
+		if incoming_sign == _sign:
+			_net += amount
+		else:
+			_net -= amount
+		_peak = maxf(_peak, _net)
+		var back := _peak - _net
+		if back + 0.0001 >= SPIN_REVERSE_DEADZONE_DEG:
+			var prior_peak := _peak
+			_live_idx = -1
+			_sign = -_sign
+			_net = back
+			_peak = back
+			_switchback_pending = prior_peak >= SWITCHBACK_MIN_PRIOR_DEG
+	_update_segment()
 
 
 func classify_scope(held: bool, hold_s: float) -> String:
@@ -76,7 +83,7 @@ func classify_scope(held: bool, hold_s: float) -> String:
 func settle_kill(kills: int, ads_held: bool, ads_hold_s: float) -> void:
 	if _settled:
 		return
-	_bank_open_segment()
+	_live_idx = -1
 	_kills = maxi(kills, 0)
 	_scope_id = classify_scope(ads_held, ads_hold_s)
 	_scope_base = _base_for(_scope_id)
@@ -84,11 +91,12 @@ func settle_kill(kills: int, ads_held: bool, ads_hold_s: float) -> void:
 
 
 func clear() -> void:
-	_spin_ids = PackedStringArray()
-	_spin_bases = []
-	_segment_deg = 0.0
-	_segment_sign = 0
-	_wobble_deg = 0.0
+	_chain = PackedStringArray()
+	_live_idx = -1
+	_sign = 0
+	_net = 0.0
+	_peak = 0.0
+	_switchback_pending = false
 	_settled = false
 	_scope_id = ""
 	_scope_base = 0
@@ -97,10 +105,15 @@ func clear() -> void:
 
 func spin_ids() -> PackedStringArray:
 	var ids := PackedStringArray()
-	ids.append_array(_spin_ids)
-	var live := _live_id()
-	if live != "":
-		ids.append(live)
+	for label in _chain:
+		if _is_spin(label):
+			ids.append(label)
+	return ids
+
+
+func chain_ids() -> PackedStringArray:
+	var ids := PackedStringArray()
+	ids.append_array(_chain)
 	return ids
 
 
@@ -108,9 +121,13 @@ func has_spin() -> bool:
 	return spin_ids().size() > 0
 
 
+func has_trick() -> bool:
+	return _chain.size() > 0
+
+
 func chain_text() -> String:
 	var parts := PackedStringArray()
-	parts.append_array(spin_ids())
+	parts.append_array(_chain)
 	if _settled and _scope_id != "":
 		parts.append(_scope_id)
 	return " + ".join(parts)
@@ -118,17 +135,18 @@ func chain_text() -> String:
 
 func base_sum() -> int:
 	var total := 0
-	for base in _counted_bases():
-		total += base
+	for index in _chain.size():
+		total += _entry_base(index)
 	if _settled:
 		total += _scope_base
 	return total
 
 
 func unique_mult() -> int:
-	var count := 0
-	if has_spin():
-		count += 1
+	var seen: Dictionary = {}
+	for label in _chain:
+		seen[_category(label)] = true
+	var count := seen.size()
 	if _settled and _scope_id != "":
 		count += 1
 	return count
@@ -155,37 +173,43 @@ func math_text() -> String:
 	return text
 
 
-func _bank_open_segment() -> void:
-	var id := _step_id(_segment_deg)
-	if id != "":
-		_append_spin(id)
-	_segment_deg = 0.0
-	_segment_sign = 0
-	_wobble_deg = 0.0
+func _update_segment() -> void:
+	if _switchback_pending and _peak + 0.0001 >= SWITCHBACK_REVERSE_DEG:
+		_chain.append(LABEL_SWITCHBACK)
+		_switchback_pending = false
+	var step := _step_id(_peak)
+	if step == "":
+		return
+	if _live_idx == -1:
+		_chain.append(step)
+		_live_idx = _chain.size() - 1
+	else:
+		_chain[_live_idx] = step
 
 
-func _append_spin(id: String) -> void:
-	var base := _base_for(id)
-	if _spin_ids.size() > 0 and _spin_ids[_spin_ids.size() - 1] == id:
-		base = roundi(float(base) * STALE_MULT)
-	_spin_ids.append(id)
-	_spin_bases.append(base)
+func _entry_base(index: int) -> int:
+	var label := _chain[index]
+	var full := _base_for(label)
+	var repeats := 0
+	var cursor := index - 1
+	while cursor >= 0 and _chain[cursor] == label:
+		repeats += 1
+		cursor -= 1
+	if repeats == 0:
+		return full
+	return roundi(float(full) * pow(STALE_MULT, float(repeats)))
 
 
-func _live_id() -> String:
-	return _step_id(_segment_deg)
+func _is_spin(label: String) -> bool:
+	return label == LABEL_360 or label == LABEL_720 or label == LABEL_1080
 
 
-func _counted_bases() -> Array[int]:
-	var bases: Array[int] = []
-	bases.append_array(_spin_bases)
-	var live := _live_id()
-	if live != "":
-		var base := _base_for(live)
-		if _spin_ids.size() > 0 and _spin_ids[_spin_ids.size() - 1] == live:
-			base = roundi(float(base) * STALE_MULT)
-		bases.append(base)
-	return bases
+func _category(label: String) -> String:
+	if label == LABEL_SWITCHBACK:
+		return "switchback"
+	if _is_spin(label):
+		return "spin"
+	return "scope"
 
 
 func _step_id(degrees: float) -> String:
@@ -206,6 +230,8 @@ func _base_for(id: String) -> int:
 			return SPIN_720_BASE
 		LABEL_1080:
 			return SPIN_1080_BASE
+		LABEL_SWITCHBACK:
+			return SWITCHBACK_BASE
 		LABEL_NO_SCOPE:
 			return NO_SCOPE_BASE
 		LABEL_QUICKSCOPE:
