@@ -17,6 +17,16 @@ const VIEW_KICK_RETURN_DEG := 18.0
 const PITCH_LIMIT_DEG := 89.0
 const WORLD_MASK := 1
 const INTERVENTION_SCENE := preload("res://assets/weapons/FirstTry_Intervention_Sniper.glb")
+# Hip viewmodel, in Camera3D space (+X right, +Y up, -Z forward), metres and degrees.
+const VIEWMODEL_POSITION := Vector3(0.18, -0.14, -0.44)
+const VIEWMODEL_ROTATION_DEG := Vector3(2.0, 4.0, -3.0)
+const VIEWMODEL_SCALE := 0.50
+# The gun draws with its own fixed vertical FOV, so the FOV slider (70-120) never resizes it.
+const VIEWMODEL_FOV := 50.0
+# Pulls the gun's depth toward the camera so walls never cut through it.
+const VIEWMODEL_Z_CLIP_SCALE := 0.50
+# Barrel tip in the glb's own space (bore centre, front of the muzzle brake).
+const MUZZLE_LOCAL := Vector3(0.0, 0.012, -1.135)
 
 var confirmed_hits_serial: int = 0
 var last_collider_name: String = ""
@@ -352,18 +362,34 @@ func _build_tracer() -> void:
 func _build_rifle() -> void:
 	var rifle := Node3D.new()
 	rifle.name = "Rifle"
-	rifle.position = Vector3(0.26, -0.22, -0.42)
-	rifle.rotation = Vector3.ZERO
-	rifle.scale = Vector3(0.50, 0.50, 0.50)
+	rifle.position = VIEWMODEL_POSITION
+	rifle.rotation_degrees = VIEWMODEL_ROTATION_DEG
+	rifle.scale = Vector3.ONE * VIEWMODEL_SCALE
 	_camera.add_child(rifle)
 	var imported := INTERVENTION_SCENE.instantiate()
 	var mesh := imported.get_node("FirstTry_SniperRifle") as MeshInstance3D
 	mesh.owner = null
 	imported.remove_child(mesh)
-	mesh.position = Vector3.ZERO
-	mesh.rotation = Vector3.ZERO
-	mesh.scale = Vector3.ONE
+	mesh.transform = Transform3D.IDENTITY
 	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for surface in mesh.mesh.get_surface_count():
+		mesh.set_surface_override_material(surface, _viewmodel_material(mesh.mesh.surface_get_material(surface)))
 	rifle.add_child(mesh)
 	imported.free()
+	var muzzle := Marker3D.new()
+	muzzle.name = "Muzzle"
+	muzzle.position = MUZZLE_LOCAL
+	rifle.add_child(muzzle)
 	_rifle = rifle
+
+
+func _viewmodel_material(source: Material) -> BaseMaterial3D:
+	# Same colours as the import. Only the viewmodel draw flags change.
+	var mat := (source as BaseMaterial3D).duplicate() as BaseMaterial3D
+	mat.use_fov_override = true
+	mat.fov_override = VIEWMODEL_FOV
+	mat.use_z_clip_scale = true
+	mat.z_clip_scale = VIEWMODEL_Z_CLIP_SCALE
+	# Some scope and lens faces in the glb are wound backwards; without this the scope looks hollow.
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return mat

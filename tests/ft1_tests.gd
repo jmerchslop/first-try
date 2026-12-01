@@ -175,6 +175,7 @@ func _test_arena() -> void:
 		if node is CSGBox3D and node.name in ["Receiver", "Barrel", "Stock", "Scope"]:
 			csg_leftover = true
 	_expect(not csg_leftover, "no CSG placeholder rifle under the camera")
+	_test_viewmodel(player, rifle, sniper_mesh)
 	_expect(player.is_on_floor(), "player starts on the catwalk")
 	_expect(player.get_clip().state == ClipState.State.READY, "boot clip is READY")
 	_expect(player.get_clip().active_drop == 1, "boot drop is 1")
@@ -295,6 +296,68 @@ func _test_arena() -> void:
 	Input.action_release("jump")
 	Input.action_release("ads")
 	arena.queue_free()
+
+
+func _test_viewmodel(player: PlayerController, rifle: Node3D, sniper_mesh: MeshInstance3D) -> void:
+	# FT2b: hip framing, fixed viewmodel FOV, no wall clipping, muzzle marker.
+	if rifle == null or sniper_mesh == null:
+		_expect(false, "viewmodel nodes exist for FT2b checks")
+		return
+	_expect(rifle.position.is_equal_approx(PlayerController.VIEWMODEL_POSITION), "Rifle sits at VIEWMODEL_POSITION")
+	_expect(rifle.rotation_degrees.is_equal_approx(PlayerController.VIEWMODEL_ROTATION_DEG), "Rifle uses VIEWMODEL_ROTATION_DEG")
+	_expect(rifle.scale.is_equal_approx(Vector3.ONE * PlayerController.VIEWMODEL_SCALE), "Rifle uses VIEWMODEL_SCALE")
+	_expect(sniper_mesh.transform.is_equal_approx(Transform3D.IDENTITY), "FirstTry_SniperRifle stays at identity")
+	_expect(sniper_mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "viewmodel casts no shadow")
+	var flags_ok := true
+	var colours_ok := true
+	for surface in sniper_mesh.mesh.get_surface_count():
+		var mat := sniper_mesh.get_surface_override_material(surface) as BaseMaterial3D
+		var imported := sniper_mesh.mesh.surface_get_material(surface) as BaseMaterial3D
+		if mat == null or mat == imported:
+			flags_ok = false
+			continue
+		if not (mat.use_fov_override and is_equal_approx(mat.fov_override, PlayerController.VIEWMODEL_FOV)):
+			flags_ok = false
+		if not (mat.use_z_clip_scale and is_equal_approx(mat.z_clip_scale, PlayerController.VIEWMODEL_Z_CLIP_SCALE)):
+			flags_ok = false
+		if mat.cull_mode != BaseMaterial3D.CULL_DISABLED:
+			flags_ok = false
+		if not mat.albedo_color.is_equal_approx(imported.albedo_color) or mat.emission_enabled != imported.emission_enabled:
+			colours_ok = false
+	_expect(sniper_mesh.mesh.get_surface_count() == 3, "viewmodel has 3 surfaces")
+	_expect(flags_ok, "all 3 viewmodel materials use fov override, z clip scale, and no culling")
+	_expect(colours_ok, "viewmodel materials keep the imported colours")
+	var muzzle := rifle.get_node_or_null("Muzzle") as Marker3D
+	_expect(muzzle != null, "Rifle has a Muzzle marker")
+	if muzzle != null:
+		_expect(muzzle.position.is_equal_approx(PlayerController.MUZZLE_LOCAL), "Muzzle sits at MUZZLE_LOCAL")
+		var camera := rifle.get_parent() as Camera3D
+		var muzzle_cam := camera.global_transform.affine_inverse() * muzzle.global_position
+		_expect(muzzle_cam.z < -0.5 and muzzle_cam.x > 0.0 and muzzle_cam.y < 0.0, "muzzle is ahead of, right of, and below the eye")
+		var muzzle_px := _viewmodel_px(rifle, PlayerController.MUZZLE_LOCAL)
+		var ocular_px := _viewmodel_px(rifle, Vector3(0.0, 0.105, 0.212))
+		var grip_px := _viewmodel_px(rifle, Vector3(0.0, -0.03, 0.11))
+		print("VIEWMODEL px muzzle=%s ocular=%s grip_top=%s" % [muzzle_px, ocular_px, grip_px])
+		_expect(muzzle_px.x > 1080.0 and muzzle_px.x < 1300.0 and muzzle_px.y > 620.0 and muzzle_px.y < 800.0, "muzzle draws just right of and below the crosshair")
+		_expect(ocular_px.x > 1500.0 and ocular_px.x < 1860.0 and ocular_px.y > 820.0 and ocular_px.y < 1060.0, "scope eyepiece draws in the bottom-right, fully on screen")
+		_expect(grip_px.y > 1000.0, "grip sits at the bottom edge")
+		var toward := (muzzle_px - ocular_px).normalized()
+		var to_cross := (Vector2(960.0, 540.0) - ocular_px).normalized()
+		_expect(toward.dot(to_cross) > 0.97, "barrel line points toward the crosshair")
+	FirstTrySettings.live.set_fov(120.0)
+	var mat0 := sniper_mesh.get_surface_override_material(0) as BaseMaterial3D
+	_expect(mat0 != null and is_equal_approx(mat0.fov_override, PlayerController.VIEWMODEL_FOV), "FOV slider does not change the viewmodel FOV")
+	FirstTrySettings.live.set_fov(90.0)
+
+
+func _viewmodel_px(rifle: Node3D, model_point: Vector3) -> Vector2:
+	# Project a glb-space point the way the viewmodel draws: Rifle transform, then VIEWMODEL_FOV (vertical), 1920x1080.
+	var p := rifle.transform * model_point
+	var half_v := tan(deg_to_rad(PlayerController.VIEWMODEL_FOV * 0.5))
+	var half_h := half_v * 1920.0 / 1080.0
+	var nx := p.x / (-p.z * half_h)
+	var ny := p.y / (-p.z * half_v)
+	return Vector2((nx + 1.0) * 0.5 * 1920.0, (1.0 - ny) * 0.5 * 1080.0)
 
 
 func _measure_fall(player: PlayerController, drop: int) -> float:
