@@ -31,6 +31,10 @@ var _banner_title: Label
 var _banner_callout: Label
 var _banner_rest: Label
 var _banner_hint: Label
+var _banner_likes: Label
+var _tape: VBoxContainer
+var _tape_chain: Label
+var _tape_math: Label
 
 
 func _ready() -> void:
@@ -38,12 +42,15 @@ func _ready() -> void:
 	_player = get_tree().get_first_node_in_group("player") as PlayerController
 	_build_play_hud()
 	_build_banner()
+	_build_tape()
 	_build_scope()
 	_build_pause()
 	_sync_sliders_from_settings()
 	if _player != null and not _player.clip_changed.is_connected(_refresh_banner):
 		_player.clip_changed.connect(_refresh_banner)
+		_player.clip_changed.connect(_refresh_tape)
 	_refresh_banner()
+	_refresh_tape()
 
 
 func set_paused(should_pause: bool) -> void:
@@ -78,6 +85,7 @@ func _process(delta: float) -> void:
 	_hint_label.visible = _player.is_clip_ready()
 	_scope.visible = _player.is_ads() and not get_tree().paused
 	_refresh_banner()
+	_refresh_tape()
 	var view_size := get_viewport().get_visible_rect().size
 	if view_size != _scope_laid_for and view_size.x > 0.0:
 		_scope_laid_for = view_size
@@ -97,6 +105,58 @@ func poke_hit_flash() -> void:
 	_set_cross_color(Color("#4ADE80"))
 
 
+func tape_visible() -> bool:
+	return _tape != null and _tape.visible
+
+
+func tape_chain_text() -> String:
+	return _tape_chain.text if _tape_chain != null else ""
+
+
+func tape_math_text() -> String:
+	return _tape_math.text if _tape_math != null else ""
+
+
+func likes() -> int:
+	return _player.likes() if _player != null else 0
+
+
+func _refresh_tape() -> void:
+	if _tape == null or _player == null:
+		return
+	var show := _player.tape_visible()
+	_tape.visible = show
+	if not show:
+		_tape_chain.text = ""
+		_tape_math.text = ""
+		return
+	_tape_chain.text = _player.tape_chain_text()
+	_tape_math.text = _player.tape_math_text()
+
+
+func _build_tape() -> void:
+	_tape = VBoxContainer.new()
+	_tape.name = "TrickTape"
+	_tape.visible = false
+	_tape.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tape.alignment = BoxContainer.ALIGNMENT_CENTER
+	_tape.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_tape.offset_left = -560.0
+	_tape.offset_right = 560.0
+	_tape.offset_top = -108.0
+	_tape.offset_bottom = -28.0
+	_tape.add_theme_constant_override("separation", 2)
+	add_child(_tape)
+	_tape_chain = _label(28)
+	_tape_chain.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_tape_math = _label(22)
+	_tape_math.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_tape.add_child(_tape_chain)
+	_tape.add_child(_tape_math)
+	_flash = 0.15
+	_set_cross_color(Color("#4ADE80"))
+
+
 func banner_visible() -> bool:
 	return _banner != null and _banner.visible
 
@@ -104,7 +164,7 @@ func banner_visible() -> bool:
 func banner_text() -> String:
 	if _banner_title == null:
 		return ""
-	return "%s\n%s%s\n%s" % [_banner_title.text, _banner_callout.text, _banner_rest.text, _banner_hint.text]
+	return "%s\n%s%s\n%s\n%s" % [_banner_title.text, _banner_callout.text, _banner_rest.text, _banner_likes.text, _banner_hint.text]
 
 
 func _refresh_banner() -> void:
@@ -124,6 +184,7 @@ func _refresh_banner() -> void:
 		_banner_callout.text = "%d KILL" % clip.kills
 		_banner_callout.add_theme_color_override("font_color", Color(0.96, 0.97, 0.98))
 		_banner_rest.text = "  %s" % place
+	_banner_likes.text = "LIKES %d" % _player.likes()
 
 
 func _build_banner() -> void:
@@ -149,12 +210,13 @@ func _build_banner() -> void:
 	_banner_rest = _label(BANNER_LINE_SIZE)
 	line.add_child(_banner_callout)
 	line.add_child(_banner_rest)
+	_banner_likes = _label(BANNER_LINE_SIZE)
+	_banner_likes.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_banner.add_child(_banner_likes)
 	_banner_hint = _label(24)
 	_banner_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_banner_hint.text = "R RETRY   1-4 DROP"
 	_banner.add_child(_banner_hint)
-	_flash = 0.15
-	_set_cross_color(Color("#4ADE80"))
 
 
 func _set_cross_color(color: Color) -> void:

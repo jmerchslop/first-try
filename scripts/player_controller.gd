@@ -50,6 +50,10 @@ var _tracer_left: float = 0.0
 var _ads: bool = false
 var _booted: bool = false
 var _rifle: Node3D
+var _tricks := TrickTracker.new()
+var _last_yaw: float = 0.0
+var _yaw_seeded: bool = false
+var _ads_hold_s: float = 0.0
 
 
 static func shot_direction(forward: Vector3) -> Vector3:
@@ -114,8 +118,43 @@ func is_ads() -> bool:
 
 
 func set_ads_held(held: bool) -> void:
+	if held != _ads:
+		_ads_hold_s = 0.0
 	_ads = held
 	_apply_fov()
+
+
+func apply_yaw_degrees(delta_deg: float) -> void:
+	rotation.y = wrapf(rotation.y + deg_to_rad(delta_deg), -PI, PI)
+	_tricks.set_airborne(_clip.state == ClipState.State.AIRBORNE)
+	_tricks.add_yaw_degrees(delta_deg)
+	_seed_yaw()
+
+
+func set_scope_for_test(held: bool, hold_s: float) -> void:
+	_ads = held
+	_ads_hold_s = hold_s
+	_apply_fov()
+
+
+func likes() -> int:
+	return _tricks.likes()
+
+
+func tape_visible() -> bool:
+	if _clip.state == ClipState.State.LANDED and not _clip.round_over:
+		return false
+	if _clip.round_over:
+		return _tricks.chain_text() != ""
+	return _tricks.has_spin()
+
+
+func tape_chain_text() -> String:
+	return _tricks.chain_text()
+
+
+func tape_math_text() -> String:
+	return _tricks.math_text()
 
 
 func camera_fov() -> float:
@@ -134,10 +173,13 @@ func teleport_to_drop(index: int) -> void:
 	_kick = 0.0
 	_cooldown = 0.0
 	_ads = false
+	_ads_hold_s = 0.0
 	_tracer_left = 0.0
 	_tracer.visible = false
 	_clip.reset_clip(index)
 	_restore_targets()
+	_tricks.clear()
+	_seed_yaw()
 	_apply_camera_pose()
 	_apply_fov()
 	force_update_transform()
@@ -153,6 +195,7 @@ func aim_at_world(point: Vector3) -> void:
 	_kick = 0.0
 	_apply_camera_pose()
 	force_update_transform()
+	_seed_yaw()
 
 
 func aim_pitch_degrees(degrees: float) -> void:
@@ -213,6 +256,7 @@ func fire_sniper() -> bool:
 	last_shot_kill_names = kill_names
 	last_shot_end = tracer_end
 	if kills >= 1 and _clip.register_kill_shot(kills):
+		_tricks.settle_kill(_clip.kills, _ads, _ads_hold_s)
 		confirmed_hits_serial += 1
 		clip_changed.emit()
 	_show_tracer(origin, tracer_end)
@@ -262,14 +306,19 @@ func _process(_delta: float) -> void:
 func _physics_process(delta: float) -> void:
 	if not _booted or get_tree().paused:
 		return
+	_track_yaw()
 	_cooldown = maxf(_cooldown - delta, 0.0)
 	if _kick > 0.0:
 		_kick = move_toward(_kick, 0.0, deg_to_rad(VIEW_KICK_RETURN_DEG) * delta)
 		_apply_camera_pose()
+	if _ads:
+		_ads_hold_s += delta
 	if Input.is_action_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		fire_sniper()
 	_apply_movement(delta)
 	_clip.note_floor(is_on_floor())
+	if _clip.state == ClipState.State.LANDED and not _clip.round_over:
+		_tricks.clear()
 	_update_tracer(delta)
 
 
@@ -300,8 +349,27 @@ func _refresh_ads() -> void:
 	var held := Input.is_action_pressed("ads") and not get_tree().paused
 	if held == _ads:
 		return
+	_ads_hold_s = 0.0
 	_ads = held
 	_apply_fov()
+
+
+func _track_yaw() -> void:
+	var yaw := rotation.y
+	if not _yaw_seeded:
+		_seed_yaw()
+		return
+	var delta := wrapf(yaw - _last_yaw, -PI, PI)
+	_last_yaw = yaw
+	var spinning := _clip.state == ClipState.State.AIRBORNE and not _clip.round_over
+	_tricks.set_airborne(spinning)
+	if spinning:
+		_tricks.add_yaw_degrees(rad_to_deg(delta))
+
+
+func _seed_yaw() -> void:
+	_last_yaw = rotation.y
+	_yaw_seeded = true
 
 
 func _apply_fov() -> void:
