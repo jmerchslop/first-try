@@ -37,7 +37,7 @@ func _run() -> void:
 		await _physics_only()
 	player.aim_at_world(target1.aim_point())
 	var fired := player.fire_sniper()
-	print("AIR_SHOT fired=", fired, " hits=", player.clip_hits(), " collider=", player.last_collider_name, " state=", player.get_clip().state)
+	print("AIR_SHOT fired=", fired, " kills=", player.clip_kills(), " collider=", player.last_collider_name, " state=", player.get_clip().state)
 	await _shot("ft1_drop1_airborne_hit.png", true)
 
 	guard = 0
@@ -45,7 +45,7 @@ func _run() -> void:
 		await _physics_only()
 		guard += 1
 	player.aim_at_world(target1.aim_point())
-	print("LANDED hits=", player.clip_hits(), " shots=", player.clip_shots(), " y=", player.global_position.y)
+	print("LANDED kills=", player.clip_kills(), " shots=", player.clip_shots(), " y=", player.global_position.y)
 	await _shot("ft1_clip_over.png")
 
 	await _drop_shot(player, 2, -24.0, "ft1_drop2.png")

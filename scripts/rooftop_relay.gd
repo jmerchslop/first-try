@@ -111,6 +111,9 @@ func _build() -> void:
 		Vector3(4.6, 0.9, -1.0),
 		Vector3(8.8, 0.9, -16.8),
 		Vector3(10.6, 0.9, 6.2),
+		Vector3(0.0, 0.9, -13.0),
+		Vector3(0.0, 0.9, -14.6),
+		Vector3(0.0, 0.9, -16.2),
 	]
 	for index in spots.size():
 		var target := TARGET_SCENE.instantiate() as TargetDummy

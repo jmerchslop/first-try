@@ -2,10 +2,13 @@ class_name FirstTryHud
 extends CanvasLayer
 
 const HINT := "1-4 DROP  R RESET  LMB FIRE  RMB ADS  ESC SETTINGS"
+const BANNER_TITLE_SIZE := 72
+const BANNER_LINE_SIZE := 32
+const BANNER_COLLATERAL_COLOR := Color("#FDE68A")
 
 var _player: PlayerController
 var _clip_label: Label
-var _hits_label: Label
+var _kills_label: Label
 var _shots_label: Label
 var _drop_label: Label
 var _hint_label: Label
@@ -23,15 +26,24 @@ var _flash := 0.0
 var _seen_hits := 0
 var _building_ui := false
 var _scope_laid_for := Vector2.ZERO
+var _banner: VBoxContainer
+var _banner_title: Label
+var _banner_callout: Label
+var _banner_rest: Label
+var _banner_hint: Label
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_player = get_tree().get_first_node_in_group("player") as PlayerController
 	_build_play_hud()
+	_build_banner()
 	_build_scope()
 	_build_pause()
 	_sync_sliders_from_settings()
+	if _player != null and not _player.clip_changed.is_connected(_refresh_banner):
+		_player.clip_changed.connect(_refresh_banner)
+	_refresh_banner()
 
 
 func set_paused(should_pause: bool) -> void:
@@ -59,11 +71,13 @@ func _process(delta: float) -> void:
 		if _player == null:
 			return
 	_clip_label.text = _player.clip_status_text()
-	_hits_label.text = "HITS: %d / 5" % _player.clip_hits()
+	var target_count := get_tree().get_nodes_in_group("targets").size()
+	_kills_label.text = "KILLS: %d / %d" % [_player.clip_kills(), target_count]
 	_shots_label.text = "SHOTS: %d" % _player.clip_shots()
 	_drop_label.text = _player.drop_label()
 	_hint_label.visible = _player.is_clip_ready()
 	_scope.visible = _player.is_ads() and not get_tree().paused
+	_refresh_banner()
 	var view_size := get_viewport().get_visible_rect().size
 	if view_size != _scope_laid_for and view_size.x > 0.0:
 		_scope_laid_for = view_size
@@ -79,6 +93,66 @@ func _process(delta: float) -> void:
 
 
 func poke_hit_flash() -> void:
+	_flash = 0.15
+	_set_cross_color(Color("#4ADE80"))
+
+
+func banner_visible() -> bool:
+	return _banner != null and _banner.visible
+
+
+func banner_text() -> String:
+	if _banner_title == null:
+		return ""
+	return "%s\n%s%s\n%s" % [_banner_title.text, _banner_callout.text, _banner_rest.text, _banner_hint.text]
+
+
+func _refresh_banner() -> void:
+	if _banner == null or _player == null:
+		return
+	var clip := _player.get_clip()
+	_banner.visible = clip.round_over
+	if not clip.round_over:
+		return
+	_banner_title.text = ClipState.ROUND_OVER_TEXT
+	var place := "MID-AIR" if clip.killed_airborne else "ON THE GROUND"
+	if clip.is_collateral(PlayerController.COLLATERAL_MIN):
+		_banner_callout.text = "COLLATERAL x%d" % clip.kills
+		_banner_callout.add_theme_color_override("font_color", BANNER_COLLATERAL_COLOR)
+		_banner_rest.text = "  %d KILLS  %s" % [clip.kills, place]
+	else:
+		_banner_callout.text = "%d KILL" % clip.kills
+		_banner_callout.add_theme_color_override("font_color", Color(0.96, 0.97, 0.98))
+		_banner_rest.text = "  %s" % place
+
+
+func _build_banner() -> void:
+	var center := CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fill(center)
+	add_child(center)
+	_banner = VBoxContainer.new()
+	_banner.name = "RoundBanner"
+	_banner.visible = false
+	_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_banner.alignment = BoxContainer.ALIGNMENT_CENTER
+	_banner.add_theme_constant_override("separation", 6)
+	center.add_child(_banner)
+	_banner_title = _label(BANNER_TITLE_SIZE)
+	_banner_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_banner.add_child(_banner_title)
+	var line := HBoxContainer.new()
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	line.alignment = BoxContainer.ALIGNMENT_CENTER
+	_banner.add_child(line)
+	_banner_callout = _label(BANNER_LINE_SIZE)
+	_banner_rest = _label(BANNER_LINE_SIZE)
+	line.add_child(_banner_callout)
+	line.add_child(_banner_rest)
+	_banner_hint = _label(24)
+	_banner_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_banner_hint.text = "R RETRY   1-4 DROP"
+	_banner.add_child(_banner_hint)
 	_flash = 0.15
 	_set_cross_color(Color("#4ADE80"))
 
@@ -106,14 +180,14 @@ func _build_play_hud() -> void:
 	margin.add_child(column)
 
 	_clip_label = _label(34)
-	_hits_label = _label(24)
+	_kills_label = _label(24)
 	_shots_label = _label(24)
 	_drop_label = _label(24)
 	_hint_label = _label(18)
 	_hint_label.text = HINT
 	_hint_label.add_theme_color_override("font_color", Color("#CBD5E1"))
 	column.add_child(_clip_label)
-	column.add_child(_hits_label)
+	column.add_child(_kills_label)
 	column.add_child(_shots_label)
 	column.add_child(_drop_label)
 	column.add_child(_hint_label)

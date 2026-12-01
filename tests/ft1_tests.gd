@@ -35,22 +35,26 @@ func _test_clip_state() -> void:
 	_expect(clip.status_text() == "IN THE AIR", "status air text")
 	_expect(clip.can_fire(), "airborne can fire")
 	_expect(clip.register_shot(), "airborne shot counts")
-	_expect(clip.register_target_hit(false), "first target hit counts")
-	_expect(not clip.register_target_hit(true), "repeat target hit does not count")
-	_expect(clip.hits == 1 and clip.shots == 1, "airborne counts are 1 and 1")
+	_expect(not clip.register_kill_shot(0), "a shot with no kills does not end the round")
+	_expect(clip.register_kill_shot(1), "killing shot ends the round")
+	_expect(clip.kills == 1 and clip.shots == 1, "airborne counts are 1 and 1")
+	_expect(clip.round_over and clip.killed_airborne, "airborne kill is mid-air")
+	_expect(clip.status_text() == ClipState.ROUND_OVER_TEXT, "status is ROUND OVER after a kill")
+	_expect(not clip.register_kill_shot(1), "second kill shot is rejected")
+	_expect(clip.kills == 1, "kills stay on the first bullet")
 	clip.note_floor(true)
 	_expect(clip.state == ClipState.State.LANDED, "touching floor ends the clip")
-	_expect(clip.status_text() == "CLIP OVER", "status landed text")
+	_expect(clip.status_text() == ClipState.ROUND_OVER_TEXT, "landing after a kill stays ROUND OVER")
 	clip.note_floor(false)
 	clip.note_floor(true)
 	_expect(clip.state == ClipState.State.LANDED, "jumping after landing does not start a new clip")
 	_expect(not clip.can_fire(), "landed cannot fire")
 	_expect(not clip.register_shot(), "landed shot is rejected")
-	_expect(not clip.register_target_hit(false), "landed hit is rejected")
-	_expect(clip.hits == 1 and clip.shots == 1, "landed counts stay frozen")
+	_expect(not clip.register_kill_shot(1), "landed kill is rejected")
+	_expect(clip.kills == 1 and clip.shots == 1, "landed counts stay frozen")
 	clip.reset_clip(3)
 	_expect(clip.state == ClipState.State.READY, "teleport returns to READY")
-	_expect(clip.hits == 0 and clip.shots == 0, "teleport clears hits and shots")
+	_expect(clip.kills == 0 and clip.shots == 0 and not clip.round_over and not clip.killed_airborne, "teleport clears kills and shots")
 	_expect(clip.active_drop == 3, "teleport sets the active drop")
 	_expect(clip.drop_label() == "DROP 3 TOWER 24M", "drop 3 label")
 	clip.reset_clip(1)
@@ -65,6 +69,8 @@ func _test_clip_state() -> void:
 	same.note_floor(false)
 	same.note_floor(true)
 	_expect(same.state == ClipState.State.LANDED, "jump off a drop and back lands the clip")
+	_expect(same.status_text() == "CLIP OVER", "landing without a kill says CLIP OVER")
+	_expect(not same.register_kill_shot(1), "landed kill without a prior shot is rejected")
 
 
 func _test_spread() -> void:
@@ -186,15 +192,14 @@ func _test_arena() -> void:
 	player.aim_at_world(target1.aim_point())
 	_expect(player.fire_sniper(), "first shot fires")
 	_expect(target1.is_down(), "pinpoint shot hits target 1 (%s)" % player.last_collider_name)
-	_expect(player.clip_hits() == 1 and player.clip_shots() == 1, "hit and shot counters move")
+	_expect(player.clip_kills() == 1 and player.clip_shots() == 1, "hit and shot counters move")
+	_expect(player.get_clip().round_over, "the Target_1 hit ends the round")
 	_expect(not player.fire_sniper(), "second shot is inside the 0.70s bolt time")
 	_expect(player.clip_shots() == 1, "blocked shot does not count")
 
 	var target5 := arena.get_node("Targets/Target_5") as TargetDummy
-	player.aim_at_world(target5.aim_point())
-	# Cooldown is still running from the hit. Step physics until it clears.
-	for _i in 50:
-		await physics_frame
+	player.teleport_to_drop(1)
+	await _until_grounded(player)
 	player.aim_at_world(target5.aim_point())
 	_expect(player.fire_sniper(), "cover test shot fires")
 	_expect(not target5.is_down(), "amber cover blocks target 5 (%s)" % player.last_collider_name)
@@ -212,7 +217,7 @@ func _test_arena() -> void:
 	player.teleport_to_drop(1)
 	await _until_grounded(player)
 	_expect(not target5.is_down(), "teleport restores target 5")
-	_expect(player.clip_hits() == 0 and player.clip_shots() == 0, "teleport clears counters")
+	_expect(player.clip_kills() == 0 and player.clip_shots() == 0, "teleport clears counters")
 	_expect(player.velocity.length() < 0.05, "teleport zeroes velocity")
 	player.global_position = Vector3(13.2, 0.05, 10.8)
 	player.velocity = Vector3.ZERO
@@ -282,10 +287,10 @@ func _test_arena() -> void:
 		_expect(player.get_clip().state == ClipState.State.LANDED, "drop %d ends LANDED" % drop)
 		_expect(player.global_position.y < 1.5, "drop %d lands on the courtyard" % drop)
 		if drop == 1:
-			var frozen_hits := player.clip_hits()
+			var frozen_kills := player.clip_kills()
 			var frozen_shots := player.clip_shots()
 			_expect(not player.fire_sniper(), "landed sniper does not fire")
-			_expect(player.clip_hits() == frozen_hits and player.clip_shots() == frozen_shots, "landed counts stay frozen")
+			_expect(player.clip_kills() == frozen_kills and player.clip_shots() == frozen_shots, "landed counts stay frozen")
 			Input.action_press("jump")
 			for _i in 25:
 				await physics_frame

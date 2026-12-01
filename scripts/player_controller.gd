@@ -11,6 +11,8 @@ const EYE_HEIGHT := 1.6
 const SPREAD := 0.0
 const FIRE_RANGE_M := 200.0
 const FIRE_INTERVAL_S := 0.70
+const PIERCE_MAX_TARGETS := 4
+const COLLATERAL_MIN := 2
 const TRACER_SECONDS := 0.10
 const VIEW_KICK_DEG := 2.0
 const VIEW_KICK_RETURN_DEG := 18.0
@@ -28,8 +30,12 @@ const VIEWMODEL_Z_CLIP_SCALE := 0.50
 # Barrel tip in the glb's own space (bore centre, front of the muzzle brake).
 const MUZZLE_LOCAL := Vector3(0.0, 0.012, -1.135)
 
+signal clip_changed
+
 var confirmed_hits_serial: int = 0
 var last_collider_name: String = ""
+var last_shot_kill_names: PackedStringArray = PackedStringArray()
+var last_shot_end: Vector3 = Vector3.ZERO
 
 var _clip := ClipState.new()
 var _camera_pivot: Node3D
@@ -87,8 +93,8 @@ func clip_status_text() -> String:
 	return _clip.status_text()
 
 
-func clip_hits() -> int:
-	return _clip.hits
+func clip_kills() -> int:
+	return _clip.kills
 
 
 func clip_shots() -> int:
@@ -135,6 +141,7 @@ func teleport_to_drop(index: int) -> void:
 	_apply_camera_pose()
 	_apply_fov()
 	force_update_transform()
+	clip_changed.emit()
 
 
 func aim_at_world(point: Vector3) -> void:
@@ -159,7 +166,9 @@ func fire_sniper() -> bool:
 		return false
 	if get_tree() != null and get_tree().paused:
 		return false
-	if _cooldown > 0.0 or not _clip.can_fire():
+	if not _clip.can_fire():
+		return false
+	if _cooldown > 0.0:
 		return false
 	var origin := _camera.global_position
 	var forward := -_camera.global_transform.basis.z
@@ -167,24 +176,45 @@ func fire_sniper() -> bool:
 	var end := origin + direction * FIRE_RANGE_M
 	_cooldown = FIRE_INTERVAL_S
 	_clip.register_shot()
-	var query := PhysicsRayQueryParameters3D.create(origin, end)
-	query.collision_mask = WORLD_MASK
-	query.collide_with_bodies = true
-	query.collide_with_areas = false
-	query.exclude = [get_rid()]
-	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	var exclude: Array[RID] = [get_rid()]
+	var kills := 0
+	var kill_names := PackedStringArray()
 	var tracer_end := end
-	last_collider_name = ""
-	if not hit.is_empty():
+	var first_name := ""
+	var saw_first := false
+	while kills < PIERCE_MAX_TARGETS:
+		var query := PhysicsRayQueryParameters3D.create(origin, end)
+		query.collision_mask = WORLD_MASK
+		query.collide_with_bodies = true
+		query.collide_with_areas = false
+		query.exclude = exclude.duplicate()
+		var hit := get_world_3d().direct_space_state.intersect_ray(query)
+		if hit.is_empty():
+			break
 		tracer_end = hit.get("position") as Vector3
 		var collider := hit.get("collider") as Object
+		var hit_name := ""
 		if collider is Node:
-			last_collider_name = (collider as Node).name
+			hit_name = (collider as Node).name
+		if not saw_first:
+			first_name = hit_name
+			saw_first = true
 		if collider is TargetDummy:
 			var dummy := collider as TargetDummy
-			var fresh := dummy.mark_hit()
-			if _clip.register_target_hit(not fresh):
-				confirmed_hits_serial += 1
+			exclude.append(dummy.get_rid())
+			if dummy.is_down():
+				continue
+			if dummy.mark_hit():
+				kills += 1
+				kill_names.append(dummy.name)
+			continue
+		break
+	last_collider_name = first_name
+	last_shot_kill_names = kill_names
+	last_shot_end = tracer_end
+	if kills >= 1 and _clip.register_kill_shot(kills):
+		confirmed_hits_serial += 1
+		clip_changed.emit()
 	_show_tracer(origin, tracer_end)
 	# Kick is applied after the ray so it cannot move the shot that just fired.
 	_kick = deg_to_rad(VIEW_KICK_DEG)
