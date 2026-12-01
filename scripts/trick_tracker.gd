@@ -17,6 +17,9 @@ const SWITCHBACK_BASE := 350
 const SWITCHBACK_MIN_PRIOR_DEG := 180.0
 const SWITCHBACK_REVERSE_DEG := 90.0
 const LABEL_SWITCHBACK := "SWITCHBACK"
+const YY_BASE := 250
+const YY_WINDOW_S := 0.25
+const LABEL_YY := "Y-Y"
 
 const LABEL_360 := "360"
 const LABEL_720 := "720"
@@ -125,6 +128,13 @@ func has_trick() -> bool:
 	return _chain.size() > 0
 
 
+func register_yy() -> bool:
+	if not _airborne or _settled:
+		return false
+	_chain.append(LABEL_YY)
+	return true
+
+
 func chain_text() -> String:
 	var parts := PackedStringArray()
 	parts.append_array(_chain)
@@ -207,6 +217,8 @@ func _is_spin(label: String) -> bool:
 func _category(label: String) -> String:
 	if label == LABEL_SWITCHBACK:
 		return "switchback"
+	if label == LABEL_YY:
+		return "yy"
 	if _is_spin(label):
 		return "spin"
 	return "scope"
@@ -232,6 +244,8 @@ func _base_for(id: String) -> int:
 			return SPIN_1080_BASE
 		LABEL_SWITCHBACK:
 			return SWITCHBACK_BASE
+		LABEL_YY:
+			return YY_BASE
 		LABEL_NO_SCOPE:
 			return NO_SCOPE_BASE
 		LABEL_QUICKSCOPE:

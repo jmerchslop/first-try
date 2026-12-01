@@ -1,7 +1,7 @@
 class_name FirstTryHud
 extends CanvasLayer
 
-const HINT := "1-4 DROP  R RESET  LMB FIRE  RMB ADS  ESC SETTINGS"
+const HINT := "1-4 DROP  R RESET  LMB FIRE  RMB ADS  Q SWAP  ESC SETTINGS"
 const BANNER_TITLE_SIZE := 72
 const BANNER_LINE_SIZE := 32
 const BANNER_COLLATERAL_COLOR := Color("#FDE68A")
@@ -389,7 +389,7 @@ func _build_pause() -> void:
 	column.add_child(_fov_slider)
 
 	var keys := _label(18)
-	keys.text = "WASD move    Mouse look    Space jump\nLMB fire    RMB hold ADS\n1 2 3 4 teleport    R reset drop    Esc settings"
+	keys.text = "WASD move    Mouse look    Space jump\nLMB fire    RMB hold ADS    Q swap\n1 2 3 4 teleport    R reset drop    Esc settings"
 	keys.add_theme_color_override("font_color", Color("#CBD5E1"))
 	column.add_child(keys)
 

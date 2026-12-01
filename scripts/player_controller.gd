@@ -29,6 +29,9 @@ const VIEWMODEL_FOV := 50.0
 const VIEWMODEL_Z_CLIP_SCALE := 0.50
 # Barrel tip in the glb's own space (bore centre, front of the muzzle brake).
 const MUZZLE_LOCAL := Vector3(0.0, 0.012, -1.135)
+const SWAP_ANIM_S := 0.30
+const SWAP_DIP_Y_M := 0.32
+const SWAP_DIP_PITCH_DEG := 28.0
 
 signal clip_changed
 
@@ -54,6 +57,9 @@ var _tricks := TrickTracker.new()
 var _last_yaw: float = 0.0
 var _yaw_seeded: bool = false
 var _ads_hold_s: float = 0.0
+var _swap_clock_s: float = 0.0
+var _swap_left_s: float = 0.0
+var _swap_first_tap_s: float = -1.0
 
 
 static func shot_direction(forward: Vector3) -> Vector3:
@@ -131,6 +137,47 @@ func apply_yaw_degrees(delta_deg: float) -> void:
 	_seed_yaw()
 
 
+func swap_pressed() -> void:
+	if get_tree() != null and get_tree().paused:
+		return
+	if _ads or _clip.state == ClipState.State.LANDED or _clip.round_over:
+		return
+	var in_window := _swap_left_s > 0.0 and _swap_first_tap_s >= 0.0 and _swap_clock_s - _swap_first_tap_s <= TrickTracker.YY_WINDOW_S + 0.0001
+	if in_window:
+		_swap_first_tap_s = -1.0
+		var airborne := _clip.state == ClipState.State.AIRBORNE and not _clip.round_over
+		_tricks.set_airborne(airborne)
+		if airborne:
+			_tricks.register_yy()
+		return
+	if _swap_left_s > 0.0:
+		return
+	_swap_left_s = SWAP_ANIM_S
+	_swap_first_tap_s = _swap_clock_s
+	_apply_swap_pose()
+
+
+func tick_swap(delta: float) -> void:
+	var was_running := _swap_left_s > 0.0
+	_swap_clock_s += delta
+	_swap_left_s = maxf(_swap_left_s - delta, 0.0)
+	if was_running and _swap_left_s <= 0.0:
+		_swap_first_tap_s = -1.0
+	if was_running:
+		_apply_swap_pose()
+
+
+func swap_locked() -> bool:
+	return _swap_left_s > 0.0
+
+
+func swap_dip() -> float:
+	if _swap_left_s <= 0.0:
+		return 0.0
+	var progress := 1.0 - _swap_left_s / SWAP_ANIM_S
+	return sin(PI * progress)
+
+
 func set_scope_for_test(held: bool, hold_s: float) -> void:
 	_ads = held
 	_ads_hold_s = hold_s
@@ -174,6 +221,9 @@ func teleport_to_drop(index: int) -> void:
 	_cooldown = 0.0
 	_ads = false
 	_ads_hold_s = 0.0
+	_swap_left_s = 0.0
+	_swap_first_tap_s = -1.0
+	_apply_swap_pose()
 	_tracer_left = 0.0
 	_tracer.visible = false
 	_clip.reset_clip(index)
@@ -212,6 +262,8 @@ func fire_sniper() -> bool:
 	if not _clip.can_fire():
 		return false
 	if _cooldown > 0.0:
+		return false
+	if _swap_left_s > 0.0:
 		return false
 	var origin := _camera.global_position
 	var forward := -_camera.global_transform.basis.z
@@ -295,6 +347,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		teleport_to_drop(4)
 	elif event.is_action_pressed("reset_drop"):
 		teleport_to_drop(_clip.active_drop)
+	elif event.is_action_pressed("swap_weapon"):
+		swap_pressed()
 
 
 func _process(_delta: float) -> void:
@@ -306,6 +360,7 @@ func _process(_delta: float) -> void:
 func _physics_process(delta: float) -> void:
 	if not _booted or get_tree().paused:
 		return
+	tick_swap(delta)
 	_track_yaw()
 	_cooldown = maxf(_cooldown - delta, 0.0)
 	if _kick > 0.0:
@@ -370,6 +425,14 @@ func _track_yaw() -> void:
 func _seed_yaw() -> void:
 	_last_yaw = rotation.y
 	_yaw_seeded = true
+
+
+func _apply_swap_pose() -> void:
+	if _rifle == null:
+		return
+	var dip := swap_dip()
+	_rifle.position = VIEWMODEL_POSITION + Vector3(0.0, -SWAP_DIP_Y_M * dip, 0.0)
+	_rifle.rotation_degrees = VIEWMODEL_ROTATION_DEG + Vector3(-SWAP_DIP_PITCH_DEG * dip, 0.0, 0.0)
 
 
 func _apply_fov() -> void:
