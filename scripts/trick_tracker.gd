@@ -30,6 +30,8 @@ const AIM_BONUS_HOLD := 1.25
 const AIM_BONUS_NONE := 1.0
 const AIM_CALLOUT_INSTANT := "NO HESITATION! 3.0x"
 const AIM_CALLOUT_CLEAN := "CLEAN! 2.0x"
+const DEAD_AIR_GRACE_S := 0.45
+const DRAIN_HALVE_S := 0.50
 
 const LABEL_360 := "360"
 const LABEL_720 := "720"
@@ -52,6 +54,8 @@ var _kills: int = 0
 var _aim_bonus: float = AIM_BONUS_NONE
 var _pending_aim_bonus: float = AIM_BONUS_NONE
 var _switchback_pulse: bool = false
+var _base_lost: float = 0.0
+var _mult_steps_lost: int = 0
 
 
 func set_airborne(airborne: bool) -> void:
@@ -122,6 +126,8 @@ func clear() -> void:
 	_aim_bonus = AIM_BONUS_NONE
 	_pending_aim_bonus = AIM_BONUS_NONE
 	_switchback_pulse = false
+	_base_lost = 0.0
+	_mult_steps_lost = 0
 
 
 func spin_ids() -> PackedStringArray:
@@ -186,10 +192,26 @@ func collateral_mod() -> float:
 	return 1.0 + COLLATERAL_EXTRA_MULT * float(maxi(_kills - 1, 0))
 
 
+func set_drain_loss(base_lost: float, mult_steps: int) -> void:
+	_base_lost = maxf(base_lost, 0.0)
+	_mult_steps_lost = maxi(mult_steps, 0)
+
+
+func displayed_base() -> int:
+	return maxi(0, roundi(float(base_sum()) - _base_lost))
+
+
+func displayed_unique() -> int:
+	var raw := unique_mult()
+	if raw <= 0:
+		return 0
+	return maxi(1, raw - _mult_steps_lost)
+
+
 func likes() -> int:
 	if not _settled:
 		return 0
-	return roundi(float(base_sum()) * float(unique_mult()) * collateral_mod() * _aim_bonus)
+	return roundi(float(displayed_base()) * float(displayed_unique()) * collateral_mod() * _aim_bonus)
 
 
 func aim_settle_bonus() -> float:
@@ -229,7 +251,7 @@ func take_switchback_pulse() -> bool:
 
 
 func math_text() -> String:
-	var text := "%d x %d" % [base_sum(), unique_mult()]
+	var text := "%d x %d" % [displayed_base(), displayed_unique()]
 	if _settled:
 		var mod := collateral_mod()
 		if mod > 1.001:

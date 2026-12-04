@@ -88,8 +88,8 @@ func _test_boundaries() -> void:
 	await _expect_switchback_bonus(0.06, 2.0, 3800, "950 x 2 x 2.0", "CLEAN! 2.0x", "0.06s")
 	await _expect_switchback_bonus(0.20, 2.0, 3800, "950 x 2 x 2.0", "CLEAN! 2.0x", "0.20s")
 	await _expect_switchback_bonus(0.21, 1.25, 2375, "950 x 2 x 1.25", "", "0.21s")
-	await _expect_switchback_bonus(0.50, 1.25, 2375, "950 x 2 x 1.25", "", "0.50s")
-	await _expect_switchback_bonus(0.51, 1.0, 1900, "950 x 2", "", "0.51s")
+	await _expect_switchback_bonus(0.50, 1.25, 2318, "927 x 2 x 1.25", "", "0.50s")
+	await _expect_switchback_bonus(0.51, 1.0, 1844, "922 x 2", "", "0.51s")
 
 
 func _test_still_turning() -> void:

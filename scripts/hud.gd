@@ -2,6 +2,9 @@ class_name FirstTryHud
 extends CanvasLayer
 
 const HINT := "1-4 DROP  R RESET  LMB FIRE  RMB ADS  Q SWAP  ESC SETTINGS"
+const TAPE_REST := Color(0.96, 0.97, 0.99)
+const TAPE_WARN := Color(1.0, 0.35, 0.08)
+const DRAIN_PULSE_HZ := 2.0
 const BANNER_TITLE_SIZE := 72
 const BANNER_LINE_SIZE := 32
 const BANNER_COLLATERAL_COLOR := Color("#FDE68A")
@@ -37,6 +40,8 @@ var _tape: VBoxContainer
 var _tape_chain: Label
 var _tape_math: Label
 var _tape_chain_font_size := 28
+var _pulse_phase := 0.0
+var _tape_pulsing := false
 
 
 func _ready() -> void:
@@ -88,6 +93,9 @@ func _process(delta: float) -> void:
 	_scope.visible = _player.is_ads() and not get_tree().paused
 	_refresh_banner()
 	_refresh_tape()
+	if not get_tree().paused:
+		_pulse_phase += delta
+	_apply_tape_pulse()
 	var view_size := get_viewport().get_visible_rect().size
 	if view_size != _scope_laid_for and view_size.x > 0.0:
 		_scope_laid_for = view_size
@@ -127,6 +135,10 @@ func tape_chain_font_size() -> int:
 	return _tape_chain_font_size
 
 
+func tape_pulse_active() -> bool:
+	return _tape_pulsing
+
+
 func _fit_tape_chain() -> void:
 	var width := _tape.offset_right - _tape.offset_left
 	_tape_chain_font_size = 28
@@ -149,6 +161,19 @@ func _refresh_tape() -> void:
 	_tape_chain.text = _player.tape_chain_text()
 	_fit_tape_chain()
 	_tape_math.text = _player.tape_math_text()
+
+
+func _apply_tape_pulse() -> void:
+	if _tape_chain == null or _tape_math == null:
+		return
+	var warn := _tape != null and _tape.visible and _player != null and _player.drain_warning()
+	_tape_pulsing = warn
+	var color := TAPE_REST
+	if warn:
+		var wave := 0.5 + 0.5 * sin(_pulse_phase * TAU * DRAIN_PULSE_HZ)
+		color = TAPE_REST.lerp(TAPE_WARN, 0.35 + 0.65 * wave)
+	_tape_chain.add_theme_color_override("font_color", color)
+	_tape_math.add_theme_color_override("font_color", color)
 
 
 func _build_tape() -> void:

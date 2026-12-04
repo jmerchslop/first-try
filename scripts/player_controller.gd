@@ -63,6 +63,16 @@ var _swap_first_tap_s: float = -1.0
 var _had_aim_trick: bool = false
 var _fast_yaw: bool = false
 var _last_trick_clock: float = 0.0
+var _air_start_clock: float = 0.0
+var _shot_hold: bool = false
+var _draining: bool = false
+var _drain_origin_raw: float = 0.0
+var _drain_origin_shown: float = 0.0
+var _frozen_base_lost: float = 0.0
+var _frozen_mult_steps: int = 0
+var _snap_loss: float = 0.0
+var _snap_steps: int = 0
+var _snap_draining: bool = false
 
 
 static func shot_direction(forward: Vector3) -> Vector3:
@@ -136,9 +146,12 @@ func set_ads_held(held: bool) -> void:
 func apply_yaw_degrees(delta_deg: float) -> void:
 	rotation.y = wrapf(rotation.y + deg_to_rad(delta_deg), -PI, PI)
 	_tricks.set_airborne(_clip.state == ClipState.State.AIRBORNE)
+	_take_drain_snap()
 	_tricks.add_yaw_degrees(delta_deg)
 	if _tricks.take_switchback_pulse():
-		_mark_trick_input()
+		_commit_trick()
+	elif _draining:
+		_push_drain()
 	_seed_yaw()
 
 
@@ -152,8 +165,10 @@ func swap_pressed() -> void:
 		_swap_first_tap_s = -1.0
 		var airborne := _clip.state == ClipState.State.AIRBORNE and not _clip.round_over
 		_tricks.set_airborne(airborne)
-		if airborne and _tricks.register_yy():
-			_mark_trick_input()
+		if airborne:
+			_take_drain_snap()
+			if _tricks.register_yy():
+				_commit_trick()
 		return
 	if _swap_left_s > 0.0:
 		return
@@ -170,6 +185,7 @@ func tick_swap(delta: float) -> void:
 		_swap_first_tap_s = -1.0
 	if was_running:
 		_apply_swap_pose()
+	_sync_drain()
 
 
 func aim_settle_seconds() -> float:
@@ -190,10 +206,46 @@ func aim_settle_callout() -> String:
 	return _tricks.aim_settle_callout()
 
 
+func idle_air_timer() -> float:
+	if _clip.state != ClipState.State.AIRBORNE or _clip.round_over:
+		return 0.0
+	if _fast_yaw:
+		return 0.0
+	if _had_aim_trick:
+		return aim_settle_seconds()
+	return maxf(0.0, _swap_clock_s - _air_start_clock)
+
+
+func drain_warning() -> bool:
+	_sync_drain()
+	if _shot_hold or _clip.round_over or _clip.state != ClipState.State.AIRBORNE:
+		return false
+	return idle_air_timer() + 0.0001 >= TrickTracker.DEAD_AIR_GRACE_S
+
+
+func drain_active() -> bool:
+	_sync_drain()
+	return _draining
+
+
+func displayed_base() -> int:
+	_sync_drain()
+	return _tricks.displayed_base()
+
+
+func displayed_unique() -> int:
+	_sync_drain()
+	return _tricks.displayed_unique()
+
+
 func note_airborne_yaw_speed(deg_per_sec: float) -> void:
 	if _clip.state != ClipState.State.AIRBORNE or _clip.round_over:
 		return
+	if deg_per_sec + 0.0001 >= TrickTracker.AIM_YAW_DPS:
+		_take_drain_snap()
+		_commit_trick()
 	_apply_yaw_speed(deg_per_sec)
+	_sync_drain()
 
 
 func swap_locked() -> bool:
@@ -295,6 +347,7 @@ func fire_sniper() -> bool:
 		return false
 	if _swap_left_s > 0.0:
 		return false
+	_hold_drain()
 	var origin := _camera.global_position
 	var forward := -_camera.global_transform.basis.z
 	var direction := shot_direction(forward)
@@ -402,8 +455,11 @@ func _physics_process(delta: float) -> void:
 		_ads_hold_s += delta
 	if Input.is_action_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		fire_sniper()
+	var clip_before := _clip.state
 	_apply_movement(delta)
 	_clip.note_floor(is_on_floor())
+	if _clip.state == ClipState.State.AIRBORNE and clip_before != ClipState.State.AIRBORNE:
+		_air_start_clock = _swap_clock_s
 	if _clip.state == ClipState.State.LANDED and not _clip.round_over:
 		_tricks.clear()
 		_clear_aim_settle()
@@ -455,13 +511,18 @@ func _track_yaw(frame_delta: float) -> void:
 		_fast_yaw = false
 		return
 	var degrees := rad_to_deg(delta)
+	_take_drain_snap()
 	_tricks.add_yaw_degrees(degrees)
-	if _tricks.take_switchback_pulse():
-		_mark_trick_input()
+	var switched := _tricks.take_switchback_pulse()
 	var speed := 0.0
 	if frame_delta > 0.0:
 		speed = absf(degrees) / frame_delta
+	var fast := speed + 0.0001 >= TrickTracker.AIM_YAW_DPS
+	if switched or fast:
+		_commit_trick()
 	_apply_yaw_speed(speed)
+	if _draining:
+		_push_drain()
 
 
 func _apply_yaw_speed(deg_per_sec: float) -> void:
@@ -484,6 +545,85 @@ func _clear_aim_settle() -> void:
 	_had_aim_trick = false
 	_fast_yaw = false
 	_last_trick_clock = _swap_clock_s
+	_air_start_clock = _swap_clock_s
+	_shot_hold = false
+	_draining = false
+	_frozen_base_lost = 0.0
+	_frozen_mult_steps = 0
+	_drain_origin_raw = 0.0
+	_drain_origin_shown = 0.0
+	_tricks.set_drain_loss(0.0, 0)
+
+
+func _take_drain_snap() -> void:
+	_snap_loss = _live_base_lost()
+	_snap_steps = _live_mult_steps()
+	_snap_draining = _draining
+
+
+func _commit_trick() -> void:
+	if _snap_draining:
+		_frozen_base_lost = _snap_loss
+		_frozen_mult_steps = _snap_steps
+		_draining = false
+	_shot_hold = false
+	_mark_trick_input()
+	_push_drain()
+
+
+func _hold_drain() -> void:
+	if _draining:
+		_frozen_base_lost = _live_base_lost()
+		_frozen_mult_steps = _live_mult_steps()
+		_draining = false
+	_shot_hold = true
+	_push_drain()
+
+
+func _sync_drain() -> void:
+	var open := _clip.state == ClipState.State.AIRBORNE and not _clip.round_over
+	if _shot_hold or not open:
+		if _draining:
+			_frozen_base_lost = _live_base_lost()
+			_frozen_mult_steps = _live_mult_steps()
+			_draining = false
+		_push_drain()
+		return
+	var idle := idle_air_timer()
+	if idle + 0.0001 < TrickTracker.DEAD_AIR_GRACE_S:
+		if _draining:
+			_frozen_base_lost = _live_base_lost()
+			_frozen_mult_steps = _live_mult_steps()
+			_draining = false
+		_push_drain()
+		return
+	if not _draining:
+		_draining = true
+		_drain_origin_raw = float(_tricks.base_sum())
+		_drain_origin_shown = maxf(0.0, _drain_origin_raw - _frozen_base_lost)
+	_push_drain()
+
+
+func _push_drain() -> void:
+	_tricks.set_drain_loss(_live_base_lost(), _live_mult_steps())
+
+
+func _live_base_lost() -> float:
+	if not _draining:
+		return _frozen_base_lost
+	var drain_t := maxf(0.0, idle_air_timer() - TrickTracker.DEAD_AIR_GRACE_S)
+	var decay := pow(0.5, drain_t / TrickTracker.DRAIN_HALVE_S)
+	var extra := maxf(0.0, float(_tricks.base_sum()) - _drain_origin_raw)
+	var shown := _drain_origin_shown * decay + extra
+	return maxf(0.0, float(_tricks.base_sum()) - shown)
+
+
+func _live_mult_steps() -> int:
+	if not _draining:
+		return _frozen_mult_steps
+	var drain_t := maxf(0.0, idle_air_timer() - TrickTracker.DEAD_AIR_GRACE_S)
+	var added := int(floor((drain_t + 0.0001) / TrickTracker.DRAIN_HALVE_S))
+	return _frozen_mult_steps + added
 
 
 func _aim_bonus_for(shot_airborne: bool) -> float:
