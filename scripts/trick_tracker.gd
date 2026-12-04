@@ -20,6 +20,16 @@ const LABEL_SWITCHBACK := "SWITCHBACK"
 const YY_BASE := 250
 const YY_WINDOW_S := 0.25
 const LABEL_YY := "Y-Y"
+const AIM_YAW_DPS := 90.0
+const AIM_TIER_INSTANT_S := 0.05
+const AIM_TIER_CLEAN_S := 0.20
+const AIM_TIER_HOLD_S := 0.50
+const AIM_BONUS_INSTANT := 3.0
+const AIM_BONUS_CLEAN := 2.0
+const AIM_BONUS_HOLD := 1.25
+const AIM_BONUS_NONE := 1.0
+const AIM_CALLOUT_INSTANT := "NO HESITATION! 3.0x"
+const AIM_CALLOUT_CLEAN := "CLEAN! 2.0x"
 
 const LABEL_360 := "360"
 const LABEL_720 := "720"
@@ -39,6 +49,9 @@ var _settled: bool = false
 var _scope_id: String = ""
 var _scope_base: int = 0
 var _kills: int = 0
+var _aim_bonus: float = AIM_BONUS_NONE
+var _pending_aim_bonus: float = AIM_BONUS_NONE
+var _switchback_pulse: bool = false
 
 
 func set_airborne(airborne: bool) -> void:
@@ -90,6 +103,8 @@ func settle_kill(kills: int, ads_held: bool, ads_hold_s: float) -> void:
 	_kills = maxi(kills, 0)
 	_scope_id = classify_scope(ads_held, ads_hold_s)
 	_scope_base = _base_for(_scope_id)
+	_aim_bonus = _pending_aim_bonus
+	_pending_aim_bonus = AIM_BONUS_NONE
 	_settled = true
 
 
@@ -104,6 +119,9 @@ func clear() -> void:
 	_scope_id = ""
 	_scope_base = 0
 	_kills = 0
+	_aim_bonus = AIM_BONUS_NONE
+	_pending_aim_bonus = AIM_BONUS_NONE
+	_switchback_pulse = false
 
 
 func spin_ids() -> PackedStringArray:
@@ -171,7 +189,43 @@ func collateral_mod() -> float:
 func likes() -> int:
 	if not _settled:
 		return 0
-	return roundi(float(base_sum()) * float(unique_mult()) * collateral_mod())
+	return roundi(float(base_sum()) * float(unique_mult()) * collateral_mod() * _aim_bonus)
+
+
+func aim_settle_bonus() -> float:
+	return _aim_bonus
+
+
+func aim_settle_callout() -> String:
+	if not _settled:
+		return ""
+	if is_equal_approx(_aim_bonus, AIM_BONUS_INSTANT):
+		return AIM_CALLOUT_INSTANT
+	if is_equal_approx(_aim_bonus, AIM_BONUS_CLEAN):
+		return AIM_CALLOUT_CLEAN
+	return ""
+
+
+func commit_aim_settle(bonus: float) -> void:
+	_pending_aim_bonus = bonus
+
+
+static func aim_settle_multiplier(had_trick: bool, shot_airborne: bool, t_settle: float) -> float:
+	if not had_trick or not shot_airborne:
+		return AIM_BONUS_NONE
+	if t_settle <= AIM_TIER_INSTANT_S + 0.0001:
+		return AIM_BONUS_INSTANT
+	if t_settle <= AIM_TIER_CLEAN_S + 0.0001:
+		return AIM_BONUS_CLEAN
+	if t_settle <= AIM_TIER_HOLD_S + 0.0001:
+		return AIM_BONUS_HOLD
+	return AIM_BONUS_NONE
+
+
+func take_switchback_pulse() -> bool:
+	var hit := _switchback_pulse
+	_switchback_pulse = false
+	return hit
 
 
 func math_text() -> String:
@@ -180,6 +234,8 @@ func math_text() -> String:
 		var mod := collateral_mod()
 		if mod > 1.001:
 			text += " x %d" % int(round(mod))
+		if _aim_bonus > AIM_BONUS_NONE + 0.001:
+			text += " x " + _format_aim_bonus(_aim_bonus)
 	return text
 
 
@@ -187,6 +243,7 @@ func _update_segment() -> void:
 	if _switchback_pending and _peak + 0.0001 >= SWITCHBACK_REVERSE_DEG:
 		_chain.append(LABEL_SWITCHBACK)
 		_switchback_pending = false
+		_switchback_pulse = true
 	var step := _step_id(_peak)
 	if step == "":
 		return
@@ -232,6 +289,12 @@ func _step_id(degrees: float) -> String:
 	if degrees >= 360.0:
 		return LABEL_360
 	return ""
+
+
+func _format_aim_bonus(bonus: float) -> String:
+	if is_equal_approx(bonus, AIM_BONUS_HOLD):
+		return "1.25"
+	return "%.1f" % bonus
 
 
 func _base_for(id: String) -> int:

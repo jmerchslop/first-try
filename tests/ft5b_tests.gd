@@ -244,14 +244,14 @@ func _test_animation() -> void:
 func _test_arena_yy() -> void:
 	await _score_yy(false, 0.0)
 	_expect(_hud.tape_chain_text() == "Y-Y + NO-SCOPE", "arena Y-Y chain")
-	_expect(_hud.tape_math_text() == "850 x 2", "arena Y-Y math")
+	_expect(_hud.tape_math_text() == "850 x 2 x 1.25", "arena Y-Y math")
 	var text := _hud.banner_text()
-	_expect(text.contains("LIKES 1700") and text.contains("MID-AIR"), "arena Y-Y banner (%s)" % text.replace("\n", " | "))
+	_expect(text.contains("LIKES 2125") and text.contains("MID-AIR"), "arena Y-Y banner (%s)" % text.replace("\n", " | "))
 	await _score_yy(true, 0.10)
-	_expect(_hud.likes() == 1300, "arena Y-Y quickscope likes")
+	_expect(_hud.likes() == 1625, "arena Y-Y quickscope likes")
 	_expect(_hud.tape_chain_text() == "Y-Y + QUICKSCOPE", "arena Y-Y quickscope chain")
 	await _score_yy(true, 0.50)
-	_expect(_hud.likes() == 800, "arena Y-Y hard scope likes")
+	_expect(_hud.likes() == 1000, "arena Y-Y hard scope likes")
 	_expect(_hud.tape_chain_text() == "Y-Y + HARD-SCOPE", "arena Y-Y hard scope chain")
 	await _airborne()
 	_player.apply_yaw_degrees(360.0)
@@ -261,8 +261,8 @@ func _test_arena_yy() -> void:
 	_player.aim_at_world((_arena.get_node("Targets/Target_1") as TargetDummy).aim_point())
 	_expect(_player.fire_sniper(), "full line shot fires")
 	_expect(_hud.tape_chain_text() == "360 + SWITCHBACK + 360 + Y-Y + NO-SCOPE", "full line chain")
-	_expect(_hud.tape_math_text() == "1800 x 4", "full line math")
-	_expect(_hud.banner_text().contains("LIKES 7200"), "full line likes")
+	_expect(_hud.tape_math_text() == "1800 x 4 x 1.25", "full line math")
+	_expect(_hud.banner_text().contains("LIKES 9000"), "full line likes")
 
 
 func _test_dry_landing_and_reset() -> void:

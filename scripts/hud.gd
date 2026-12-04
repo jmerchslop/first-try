@@ -32,6 +32,7 @@ var _banner_callout: Label
 var _banner_rest: Label
 var _banner_hint: Label
 var _banner_likes: Label
+var _banner_aim: Label
 var _tape: VBoxContainer
 var _tape_chain: Label
 var _tape_math: Label
@@ -180,7 +181,10 @@ func banner_visible() -> bool:
 func banner_text() -> String:
 	if _banner_title == null:
 		return ""
-	return "%s\n%s%s\n%s\n%s" % [_banner_title.text, _banner_callout.text, _banner_rest.text, _banner_likes.text, _banner_hint.text]
+	var likes_line := _banner_likes.text
+	if _banner_aim != null and _banner_aim.text != "":
+		likes_line = _banner_aim.text + "\n" + likes_line
+	return "%s\n%s%s\n%s\n%s" % [_banner_title.text, _banner_callout.text, _banner_rest.text, likes_line, _banner_hint.text]
 
 
 func _refresh_banner() -> void:
@@ -201,6 +205,7 @@ func _refresh_banner() -> void:
 		_banner_callout.add_theme_color_override("font_color", Color(0.96, 0.97, 0.98))
 		_banner_rest.text = "  %s" % place
 	_banner_likes.text = "LIKES %d" % _player.likes()
+	_banner_aim.text = _player.aim_settle_callout()
 
 
 func _build_banner() -> void:
@@ -226,6 +231,9 @@ func _build_banner() -> void:
 	_banner_rest = _label(BANNER_LINE_SIZE)
 	line.add_child(_banner_callout)
 	line.add_child(_banner_rest)
+	_banner_aim = _label(BANNER_LINE_SIZE)
+	_banner_aim.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_banner.add_child(_banner_aim)
 	_banner_likes = _label(BANNER_LINE_SIZE)
 	_banner_likes.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_banner.add_child(_banner_likes)

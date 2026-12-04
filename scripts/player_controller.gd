@@ -60,6 +60,9 @@ var _ads_hold_s: float = 0.0
 var _swap_clock_s: float = 0.0
 var _swap_left_s: float = 0.0
 var _swap_first_tap_s: float = -1.0
+var _had_aim_trick: bool = false
+var _fast_yaw: bool = false
+var _last_trick_clock: float = 0.0
 
 
 static func shot_direction(forward: Vector3) -> Vector3:
@@ -134,6 +137,8 @@ func apply_yaw_degrees(delta_deg: float) -> void:
 	rotation.y = wrapf(rotation.y + deg_to_rad(delta_deg), -PI, PI)
 	_tricks.set_airborne(_clip.state == ClipState.State.AIRBORNE)
 	_tricks.add_yaw_degrees(delta_deg)
+	if _tricks.take_switchback_pulse():
+		_mark_trick_input()
 	_seed_yaw()
 
 
@@ -147,8 +152,8 @@ func swap_pressed() -> void:
 		_swap_first_tap_s = -1.0
 		var airborne := _clip.state == ClipState.State.AIRBORNE and not _clip.round_over
 		_tricks.set_airborne(airborne)
-		if airborne:
-			_tricks.register_yy()
+		if airborne and _tricks.register_yy():
+			_mark_trick_input()
 		return
 	if _swap_left_s > 0.0:
 		return
@@ -165,6 +170,30 @@ func tick_swap(delta: float) -> void:
 		_swap_first_tap_s = -1.0
 	if was_running:
 		_apply_swap_pose()
+
+
+func aim_settle_seconds() -> float:
+	if not _had_aim_trick or _fast_yaw:
+		return 0.0
+	return maxf(_swap_clock_s - _last_trick_clock, 0.0)
+
+
+func had_aim_trick() -> bool:
+	return _had_aim_trick
+
+
+func aim_settle_bonus() -> float:
+	return _tricks.aim_settle_bonus()
+
+
+func aim_settle_callout() -> String:
+	return _tricks.aim_settle_callout()
+
+
+func note_airborne_yaw_speed(deg_per_sec: float) -> void:
+	if _clip.state != ClipState.State.AIRBORNE or _clip.round_over:
+		return
+	_apply_yaw_speed(deg_per_sec)
 
 
 func swap_locked() -> bool:
@@ -229,6 +258,7 @@ func teleport_to_drop(index: int) -> void:
 	_clip.reset_clip(index)
 	_restore_targets()
 	_tricks.clear()
+	_clear_aim_settle()
 	_seed_yaw()
 	_apply_camera_pose()
 	_apply_fov()
@@ -307,7 +337,9 @@ func fire_sniper() -> bool:
 	last_collider_name = first_name
 	last_shot_kill_names = kill_names
 	last_shot_end = tracer_end
+	var shot_airborne := _clip.state == ClipState.State.AIRBORNE
 	if kills >= 1 and _clip.register_kill_shot(kills):
+		_tricks.commit_aim_settle(_aim_bonus_for(shot_airborne))
 		_tricks.settle_kill(_clip.kills, _ads, _ads_hold_s)
 		confirmed_hits_serial += 1
 		clip_changed.emit()
@@ -361,7 +393,7 @@ func _physics_process(delta: float) -> void:
 	if not _booted or get_tree().paused:
 		return
 	tick_swap(delta)
-	_track_yaw()
+	_track_yaw(delta)
 	_cooldown = maxf(_cooldown - delta, 0.0)
 	if _kick > 0.0:
 		_kick = move_toward(_kick, 0.0, deg_to_rad(VIEW_KICK_RETURN_DEG) * delta)
@@ -374,6 +406,7 @@ func _physics_process(delta: float) -> void:
 	_clip.note_floor(is_on_floor())
 	if _clip.state == ClipState.State.LANDED and not _clip.round_over:
 		_tricks.clear()
+		_clear_aim_settle()
 	_update_tracer(delta)
 
 
@@ -409,7 +442,7 @@ func _refresh_ads() -> void:
 	_apply_fov()
 
 
-func _track_yaw() -> void:
+func _track_yaw(frame_delta: float) -> void:
 	var yaw := rotation.y
 	if not _yaw_seeded:
 		_seed_yaw()
@@ -418,8 +451,43 @@ func _track_yaw() -> void:
 	_last_yaw = yaw
 	var spinning := _clip.state == ClipState.State.AIRBORNE and not _clip.round_over
 	_tricks.set_airborne(spinning)
-	if spinning:
-		_tricks.add_yaw_degrees(rad_to_deg(delta))
+	if not spinning:
+		_fast_yaw = false
+		return
+	var degrees := rad_to_deg(delta)
+	_tricks.add_yaw_degrees(degrees)
+	if _tricks.take_switchback_pulse():
+		_mark_trick_input()
+	var speed := 0.0
+	if frame_delta > 0.0:
+		speed = absf(degrees) / frame_delta
+	_apply_yaw_speed(speed)
+
+
+func _apply_yaw_speed(deg_per_sec: float) -> void:
+	if deg_per_sec + 0.0001 >= TrickTracker.AIM_YAW_DPS:
+		_had_aim_trick = true
+		_fast_yaw = true
+		_last_trick_clock = _swap_clock_s
+		return
+	if _fast_yaw:
+		_last_trick_clock = _swap_clock_s
+	_fast_yaw = false
+
+
+func _mark_trick_input() -> void:
+	_had_aim_trick = true
+	_last_trick_clock = _swap_clock_s
+
+
+func _clear_aim_settle() -> void:
+	_had_aim_trick = false
+	_fast_yaw = false
+	_last_trick_clock = _swap_clock_s
+
+
+func _aim_bonus_for(shot_airborne: bool) -> float:
+	return TrickTracker.aim_settle_multiplier(_had_aim_trick, shot_airborne, aim_settle_seconds())
 
 
 func _seed_yaw() -> void:
