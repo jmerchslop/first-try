@@ -38,10 +38,10 @@ const SWAP_ANIM_S := 0.30
 const PISTOL_POSITION := Vector3(0.14, -0.15, -0.52)
 const PISTOL_ROTATION_DEG := Vector3(6.0, 12.0, 0.0)
 const PISTOL_HOLSTER_DROP_M := 0.40
-# The full-size rifle already fills the lower right. A vertical drop pushes the stock off
-# screen, so the swap dip is the nose-down pitch and the extra drop stays at zero.
-const SWAP_DIP_Y_M := 0.0
+# Downward drop that takes the rifle off the bottom of the 50 degree viewmodel view.
+const SWAP_DIP_Y_M := 0.50
 const SWAP_DIP_PITCH_DEG := 32.0
+const SWAP_RIFLE_HIDE_DIP := 0.80
 const INSPECT_ANIM_S := 0.60
 const INSPECT_FIRE_LOCK_S := 0.25
 const INSPECT_POS := Vector3(-0.16, 0.11, -0.04)
@@ -949,6 +949,7 @@ func _apply_swap_pose() -> void:
 	var look := inspect_dip()
 	_rifle.position = VIEWMODEL_POSITION + Vector3(0.0, -SWAP_DIP_Y_M * dip, 0.0) + INSPECT_POS * look
 	_rifle.rotation_degrees = VIEWMODEL_ROTATION_DEG + Vector3(-SWAP_DIP_PITCH_DEG * dip, 0.0, 0.0) + INSPECT_ROT_DEG * look
+	_apply_rifle_visibility()
 	_apply_pistol_pose(dip)
 
 
@@ -960,8 +961,7 @@ func _apply_fov() -> void:
 		_camera.fov = ads_fov_for(base)
 	else:
 		_camera.fov = base
-	if _rifle != null:
-		_rifle.visible = not _ads
+	_apply_rifle_visibility()
 	_apply_pistol_pose(swap_dip())
 
 
@@ -1108,6 +1108,12 @@ func _build_pistol() -> void:
 	_prepare_viewmodel_meshes(viewmodel)
 	_pistol = pistol
 	_apply_pistol_pose(0.0)
+
+
+func _apply_rifle_visibility() -> void:
+	if _rifle == null:
+		return
+	_rifle.visible = not _ads and swap_dip() < SWAP_RIFLE_HIDE_DIP
 
 
 func _apply_pistol_pose(dip: float) -> void:
