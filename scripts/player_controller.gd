@@ -53,6 +53,9 @@ const LADDER_SIDE_CLAMP_M := 0.3
 const LADDER_LURCH_LOCK_S := 0.10
 const LADDER_LURCH_PUSH_MPS := 5.0
 const LADDER_LURCH_UP_MPS := 3.0
+const FLIPS_UNLOCKED := true
+const FLIP_DURATION_S := 0.60
+const FLIP_RECOVER_S := 0.25
 
 signal clip_changed
 
@@ -92,6 +95,10 @@ var _inspect_left_s: float = 0.0
 var _hang_ladder: Node3D = null
 var _hang_left: float = 0.0
 var _used_ladders: Array[String] = []
+var _flip_front: bool = true
+var _flip_left: float = 0.0
+var _flip_offset: float = 0.0
+var _flip_recover_left: float = 0.0
 var _pause_tap_clock: float = -1.0
 var _pause_flash_start: float = -1.0
 var _pause_flash_closed: bool = true
@@ -286,7 +293,7 @@ func aim_settle_callout() -> String:
 func idle_air_timer() -> float:
 	if _clip.state != ClipState.State.AIRBORNE or _clip.round_over:
 		return 0.0
-	if _fast_yaw:
+	if _fast_yaw or is_flipping():
 		return 0.0
 	if _had_aim_trick:
 		return aim_settle_seconds()
@@ -378,6 +385,7 @@ func teleport_to_drop(index: int) -> void:
 	_hang_left = 0.0
 	_used_ladders.clear()
 	ladder_release_reason = ""
+	_clear_flip()
 	velocity = Vector3.ZERO
 	global_transform = spawn.global_transform
 	global_position = spawn.global_position + Vector3(0.0, 0.02, 0.0)
@@ -441,6 +449,8 @@ func fire_sniper() -> bool:
 	if _swap_left_s > 0.0:
 		return false
 	if inspect_fire_locked():
+		return false
+	if flip_fire_locked():
 		return false
 	_hold_drain()
 	_cancel_inspect()
@@ -557,6 +567,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and (event as InputEventKey).echo:
 		return
+	if _is_flip_press(event, KEY_E, JOY_BUTTON_DPAD_UP):
+		flip_pressed(true)
+		return
+	if _is_flip_press(event, KEY_C, JOY_BUTTON_DPAD_DOWN):
+		flip_pressed(false)
+		return
 	if event.is_action_pressed("drop_1"):
 		teleport_to_drop(1)
 	elif event.is_action_pressed("drop_2"):
@@ -583,6 +599,7 @@ func _physics_process(delta: float) -> void:
 	if not _booted or get_tree().paused:
 		return
 	tick_swap(delta)
+	_tick_flip(delta)
 	_track_yaw(delta)
 	_cooldown = maxf(_cooldown - delta, 0.0)
 	if _kick > 0.0:
@@ -600,11 +617,96 @@ func _physics_process(delta: float) -> void:
 	_try_grab_ladder()
 	if _clip.state == ClipState.State.AIRBORNE and clip_before != ClipState.State.AIRBORNE:
 		_air_start_clock = _swap_clock_s
+	if is_flipping() and (_clip.state != ClipState.State.AIRBORNE or _clip.round_over):
+		_clear_flip()
 	if _clip.state == ClipState.State.LANDED and not _clip.round_over:
 		_tricks.clear()
 		_clear_aim_settle()
 		clear_pause_tap()
 	_update_tracer(delta)
+
+
+func flips_unlocked() -> bool:
+	return FLIPS_UNLOCKED
+
+
+func is_flipping() -> bool:
+	return _flip_left > 0.0
+
+
+func flip_offset_degrees() -> float:
+	return rad_to_deg(_flip_offset)
+
+
+func flip_fire_locked() -> bool:
+	return is_flipping() or _flip_recover_left > 0.0
+
+
+func flip_pressed(front: bool) -> bool:
+	if not flips_unlocked():
+		return false
+	if _clip.state != ClipState.State.AIRBORNE or _clip.round_over:
+		return false
+	if is_flipping():
+		return false
+	if get_tree() != null and get_tree().paused:
+		return false
+	if _ads:
+		return false
+	_flip_front = front
+	_flip_left = FLIP_DURATION_S
+	_flip_offset = 0.0
+	_apply_camera_pose()
+	return true
+
+
+func _tick_flip(delta: float) -> void:
+	if _flip_recover_left > 0.0:
+		_flip_recover_left = maxf(_flip_recover_left - delta, 0.0)
+	if not is_flipping():
+		return
+	if _clip.state != ClipState.State.AIRBORNE or _clip.round_over:
+		_clear_flip()
+		return
+	_flip_left -= delta
+	if _flip_left <= 0.0:
+		_finish_flip()
+		return
+	var progress := 1.0 - _flip_left / FLIP_DURATION_S
+	var eased := progress * progress * (3.0 - 2.0 * progress)
+	var sign := -1.0 if _flip_front else 1.0
+	_flip_offset = sign * TAU * eased
+	_apply_camera_pose()
+
+
+func _finish_flip() -> void:
+	var front := _flip_front
+	_flip_left = 0.0
+	_flip_offset = 0.0
+	_apply_camera_pose()
+	_flip_recover_left = FLIP_RECOVER_S
+	_tricks.set_airborne(true)
+	_take_drain_snap()
+	if _tricks.register_flip(front):
+		_commit_trick()
+	clip_changed.emit()
+
+
+func _clear_flip() -> void:
+	_flip_left = 0.0
+	_flip_offset = 0.0
+	_flip_recover_left = 0.0
+	_apply_camera_pose()
+
+
+func _is_flip_press(event: InputEvent, keycode: Key, button: JoyButton) -> bool:
+	if not event.pressed or event.is_echo():
+		return false
+	if event is InputEventKey:
+		return (event as InputEventKey).physical_keycode == keycode
+	if event is InputEventJoypadButton:
+		return (event as InputEventJoypadButton).button_index == button
+	return false
 
 
 func is_hanging() -> bool:
@@ -968,7 +1070,7 @@ func _apply_fov() -> void:
 func _apply_camera_pose() -> void:
 	if _camera_pivot == null:
 		return
-	_camera_pivot.rotation.x = _pitch - _kick
+	_camera_pivot.rotation.x = _pitch - _kick + _flip_offset
 
 
 func _on_settings_changed() -> void:

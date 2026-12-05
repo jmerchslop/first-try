@@ -33,6 +33,9 @@ const LADDER_STALL_BASE := 250
 const LABEL_LADDER_STALL := "LADDER STALL"
 const LADDER_LURCH_BASE := 500
 const LABEL_LADDER_LURCH := "LADDER LURCH"
+const FLIP_BASE := 800
+const LABEL_FRONTFLIP := "FRONTFLIP"
+const LABEL_BACKFLIP := "BACKFLIP"
 const AIM_YAW_DPS := 90.0
 const AIM_TIER_INSTANT_S := 0.05
 const AIM_TIER_CLEAN_S := 0.20
@@ -200,6 +203,13 @@ func register_bounce() -> bool:
 	return true
 
 
+func register_flip(front: bool) -> bool:
+	if not _airborne or _settled:
+		return false
+	_chain.append(LABEL_FRONTFLIP if front else LABEL_BACKFLIP)
+	return true
+
+
 func register_ladder_stall() -> bool:
 	if not _airborne or _settled:
 		return false
@@ -337,6 +347,14 @@ func _update_segment() -> void:
 func _entry_base(index: int) -> int:
 	var label := _chain[index]
 	var full := _base_for(label)
+	if _is_flip(label):
+		var earlier := 0
+		for cursor in index:
+			if _is_flip(_chain[cursor]):
+				earlier += 1
+		if earlier == 0:
+			return full
+		return roundi(float(full) * pow(STALE_MULT, float(earlier)))
 	var repeats := 0
 	var cursor := index - 1
 	while cursor >= 0 and _chain[cursor] == label:
@@ -345,6 +363,10 @@ func _entry_base(index: int) -> int:
 	if repeats == 0:
 		return full
 	return roundi(float(full) * pow(STALE_MULT, float(repeats)))
+
+
+func _is_flip(label: String) -> bool:
+	return label == LABEL_FRONTFLIP or label == LABEL_BACKFLIP
 
 
 func _is_spin(label: String) -> bool:
@@ -366,6 +388,8 @@ func _category(label: String) -> String:
 		return "bounce"
 	if label == LABEL_LADDER_STALL or label == LABEL_LADDER_LURCH:
 		return "ladder"
+	if _is_flip(label):
+		return "flip"
 	if _is_spin(label):
 		return "spin"
 	return "scope"
@@ -411,6 +435,8 @@ func _base_for(id: String) -> int:
 			return LADDER_STALL_BASE
 		LABEL_LADDER_LURCH:
 			return LADDER_LURCH_BASE
+		LABEL_FRONTFLIP, LABEL_BACKFLIP:
+			return FLIP_BASE
 		LABEL_NO_SCOPE:
 			return NO_SCOPE_BASE
 		LABEL_QUICKSCOPE:

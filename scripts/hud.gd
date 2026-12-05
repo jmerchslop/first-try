@@ -495,7 +495,7 @@ func _build_pause() -> void:
 	column.add_child(_fov_slider)
 
 	var keys := _label(18)
-	keys.text = "WASD move    Mouse look    Space jump\nLMB fire    RMB hold ADS    Q swap    F inspect\n1 2 3 4 teleport    R reset drop    Esc settings\nIn the air, Esc or Start is a menu tap"
+	keys.text = "WASD move    Mouse look    Space jump\nLMB fire    RMB hold ADS    Q swap    F inspect\n1 2 3 4 teleport    R reset drop    Esc settings\nE frontflip    C backflip\nIn the air, Esc or Start is a menu tap"
 	keys.add_theme_color_override("font_color", Color("#CBD5E1"))
 	column.add_child(keys)
 
