@@ -42,6 +42,11 @@ var _banner_rest: Label
 var _banner_hint: Label
 var _banner_likes: Label
 var _banner_aim: Label
+var _play_column: VBoxContainer
+var _replay_tag: VBoxContainer
+var _replay_title: Label
+var _replay_hint: Label
+var _watch_button: Button
 var _tape: VBoxContainer
 var _tape_chain: Label
 var _tape_math: Label
@@ -56,6 +61,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_player = get_tree().get_first_node_in_group("player") as PlayerController
 	_build_play_hud()
+	_build_replay_tag()
 	_build_banner()
 	_build_tape()
 	_build_scope()
@@ -94,6 +100,8 @@ func settings_visible() -> bool:
 func _spawn_map_blocked() -> bool:
 	if _player == null:
 		return true
+	if _player.is_frozen():
+		return true
 	var clip := _player.get_clip()
 	return clip.state == ClipState.State.AIRBORNE and not clip.round_over
 
@@ -124,8 +132,108 @@ func set_paused(should_pause: bool) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
+func replay_visible() -> bool:
+	return _replay_tag != null and _replay_tag.visible
+
+
+func replay_title() -> String:
+	return _replay_title.text if _replay_title != null else ""
+
+
+func replay_hint() -> String:
+	return _replay_hint.text if _replay_hint != null else ""
+
+
+func watch_replay_button() -> Button:
+	return _watch_button
+
+
+func _watch_replay() -> void:
+	set_paused(false)
+	if _player != null:
+		_player.start_replay()
+
+
+func _handle_killcam_input(event: InputEvent) -> bool:
+	if get_tree().paused or _player == null:
+		return false
+	if not event.is_pressed() or event.is_echo():
+		return false
+	var retry := event.is_action_pressed("reset_drop") or _physical_key(event, KEY_R)
+	var replay_key := _physical_key(event, KEY_K) or _joy_button(event, JOY_BUTTON_Y)
+	var skip_key := (
+		_physical_key(event, KEY_SPACE)
+		or _physical_key(event, KEY_ESCAPE)
+		or _joy_button(event, JOY_BUTTON_B)
+		or event.is_action_pressed("pause")
+	)
+	if _player.is_hit_stopping():
+		if retry:
+			_player.teleport_to_drop(_player.get_clip().active_drop)
+		elif replay_key:
+			_player.start_replay()
+		elif skip_key:
+			_player.cancel_auto_replay()
+		else:
+			return false
+		get_viewport().set_input_as_handled()
+		return true
+	if _player.is_replaying():
+		if retry:
+			_player.stop_replay()
+			_player.teleport_to_drop(_player.get_clip().active_drop)
+		elif replay_key or skip_key:
+			_player.stop_replay()
+		else:
+			return false
+		get_viewport().set_input_as_handled()
+		return true
+	if replay_key and _player.can_replay():
+		_player.start_replay()
+		get_viewport().set_input_as_handled()
+		return true
+	return false
+
+
+func _physical_key(event: InputEvent, keycode: Key) -> bool:
+	return event is InputEventKey and (event as InputEventKey).physical_keycode == keycode
+
+
+func _joy_button(event: InputEvent, button: JoyButton) -> bool:
+	return event is InputEventJoypadButton and (event as InputEventJoypadButton).button_index == button
+
+
+func _build_replay_tag() -> void:
+	var anchor := Control.new()
+	anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fill(anchor)
+	add_child(anchor)
+	_replay_tag = VBoxContainer.new()
+	_replay_tag.visible = false
+	_replay_tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_replay_tag.alignment = BoxContainer.ALIGNMENT_CENTER
+	_replay_tag.add_theme_constant_override("separation", 4)
+	_replay_tag.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_replay_tag.offset_left = -520.0
+	_replay_tag.offset_right = 520.0
+	_replay_tag.offset_top = 28.0
+	_replay_tag.offset_bottom = 140.0
+	anchor.add_child(_replay_tag)
+	_replay_title = _label(48)
+	_replay_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_replay_title.add_theme_color_override("font_color", Color("#F43F5E"))
+	_replay_title.text = "● REPLAY"
+	_replay_tag.add_child(_replay_title)
+	_replay_hint = _label(20)
+	_replay_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_replay_hint.text = "K / SPACE / ESC  SKIP     R RETRY"
+	_replay_tag.add_child(_replay_hint)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and (event as InputEventKey).echo:
+		return
+	if _handle_killcam_input(event):
 		return
 	if event is InputEventKey:
 		var key := event as InputEventKey
@@ -164,7 +272,17 @@ func _process(delta: float) -> void:
 	_hint_label.text = HINT_PICKER if picker_on else HINT
 	_hint_label.visible = _player.is_clip_ready() and not (_picker != null and _picker.is_open())
 	if _banner_hint != null:
-		_banner_hint.text = BANNER_HINT_PICKER if picker_on else BANNER_HINT
+		var hint := BANNER_HINT_PICKER if picker_on else BANNER_HINT
+		if _player.can_replay():
+			hint += "   K REPLAY"
+		_banner_hint.text = hint
+	var showing_replay := _player.is_replaying()
+	if _play_column != null:
+		_play_column.visible = not showing_replay
+	if _replay_tag != null:
+		_replay_tag.visible = showing_replay
+	if _watch_button != null:
+		_watch_button.disabled = not _player.can_replay()
 	_scope.visible = _player.is_ads() and not get_tree().paused
 	_refresh_banner()
 	_refresh_tape()
@@ -311,7 +429,7 @@ func _refresh_banner() -> void:
 	if _banner == null or _player == null:
 		return
 	var clip := _player.get_clip()
-	_banner.visible = clip.round_over
+	_banner.visible = clip.round_over and not _player.is_replaying()
 	if not clip.round_over:
 		return
 	_banner_title.text = ClipState.ROUND_OVER_TEXT
@@ -384,6 +502,7 @@ func _build_play_hud() -> void:
 	column.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	column.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	margin.add_child(column)
+	_play_column = column
 
 	_clip_label = _label(34)
 	_kills_label = _label(24)
@@ -590,6 +709,15 @@ func _build_pause() -> void:
 	buttons.add_child(resume)
 	buttons.add_child(_spawn_map_button)
 	buttons.add_child(quit)
+	var watch_row := HBoxContainer.new()
+	watch_row.add_theme_constant_override("separation", 16)
+	watch_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	column.add_child(watch_row)
+	_watch_button = _button("WATCH REPLAY")
+	_watch_button.custom_minimum_size = Vector2(240, 44)
+	_watch_button.disabled = true
+	_watch_button.pressed.connect(_watch_replay)
+	watch_row.add_child(_watch_button)
 	_sync_spawn_map_button()
 
 	_sens_slider.value_changed.connect(_on_sens_changed)

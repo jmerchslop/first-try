@@ -57,6 +57,10 @@ func launch(origin: Vector3, direction: Vector3, gravity: float, exclude: RID) -
 func step(delta: float) -> void:
 	if _state != State.FLYING:
 		return
+	# Hit-stop and the killcam hold the world still, including a knife already in the air.
+	var player := get_tree().get_first_node_in_group("player") if get_tree() != null else null
+	if player is PlayerController and (player as PlayerController).is_frozen():
+		return
 	velocity.y -= _gravity * delta
 	var start := global_position
 	var motion := velocity * delta

@@ -67,6 +67,8 @@ func marker_screen_position(index: int) -> Vector2:
 func open_picker() -> bool:
 	if not _active or _open or _player == null:
 		return false
+	if _player.is_frozen():
+		return false
 	var clip := _player.get_clip()
 	if clip.state == ClipState.State.AIRBORNE and not clip.round_over:
 		return false

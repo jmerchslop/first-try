@@ -51,6 +51,9 @@ const GADGET_HOLSTER_DROP_M := 0.40
 const GADGET_VIEWMODEL_PATH := "res://assets/models/gadgets/throwing_knife_viewmodel.glb"
 const GADGET_ROOT_NODE := "KnifeViewmodel"
 const GADGET_THROW_LOCK_S := 0.45
+const HIT_STOP_S := 0.50
+
+static var force_killcam_auto_for_tests := false
 const INSPECT_ANIM_S := 0.60
 const INSPECT_FIRE_LOCK_S := 0.25
 const INSPECT_POS := Vector3(-0.16, 0.11, -0.04)
@@ -103,6 +106,15 @@ var _gadget_spent := false
 var _throw_lock_left := 0.0
 var _fire_latched := false
 var _thrown: ThrownKnife
+var _killcam := KillcamRecorder.new()
+var _hit_stop_left := 0.0
+var _replaying := false
+var _replay_frames: Array[Dictionary] = []
+var _replay_index := 0
+var _replay_frame: Dictionary = {}
+var _live_pose: Dictionary = {}
+var _pending_kill_record := false
+var _kill_downs: PackedStringArray = PackedStringArray()
 var _tricks := TrickTracker.new()
 var _last_yaw: float = 0.0
 var _yaw_seeded: bool = false
@@ -217,6 +229,8 @@ func is_clip_ready() -> bool:
 
 
 func is_ads() -> bool:
+	if _replaying and _replay_frame.has("ads"):
+		return bool(_replay_frame["ads"])
 	return _ads
 
 
@@ -545,6 +559,8 @@ func likes() -> int:
 
 
 func tape_visible() -> bool:
+	if _replaying and _replay_frame.has("tape_on"):
+		return bool(_replay_frame["tape_on"])
 	if _clip.state == ClipState.State.LANDED and not _clip.round_over:
 		return false
 	if _clip.round_over:
@@ -553,10 +569,14 @@ func tape_visible() -> bool:
 
 
 func tape_chain_text() -> String:
+	if _replaying and _replay_frame.has("chain"):
+		return str(_replay_frame["chain"])
 	return _tricks.chain_text()
 
 
 func tape_math_text() -> String:
+	if _replaying and _replay_frame.has("math"):
+		return str(_replay_frame["math"])
 	return _tricks.math_text()
 
 
@@ -572,6 +592,7 @@ func teleport_to_drop(index: int) -> void:
 	_hang_left = 0.0
 	_used_ladders.clear()
 	ladder_release_reason = ""
+	stop_replay()
 	_clear_flip()
 	_clear_gadget()
 	_free_thrown_knife()
@@ -604,6 +625,9 @@ func teleport_to_drop(index: int) -> void:
 	_apply_camera_pose()
 	_apply_fov()
 	force_update_transform()
+	_pending_kill_record = false
+	_kill_downs = PackedStringArray()
+	_killcam.clear()
 	clip_changed.emit()
 
 
@@ -733,6 +757,8 @@ func fire_sniper() -> bool:
 		_tricks.commit_aim_settle(_aim_bonus_for(shot_airborne))
 		_tricks.settle_kill(_clip.kills, _ads, _ads_hold_s)
 		confirmed_hits_serial += 1
+		_kill_downs = kill_names.duplicate()
+		_pending_kill_record = true
 		clip_changed.emit()
 	_show_shot_tracers(camera_origin, tracer_end)
 	# Kick is applied after the ray so it cannot move the shot that just fired.
@@ -743,6 +769,8 @@ func fire_sniper() -> bool:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not _booted or get_tree().paused:
+		return
+	if is_frozen():
 		return
 	_refresh_ads()
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -790,13 +818,27 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(_delta: float) -> void:
-	if not _booted or get_tree().paused:
+	if not _booted or get_tree().paused or is_frozen():
 		return
 	_refresh_ads()
 
 
 func _physics_process(delta: float) -> void:
 	if not _booted or get_tree().paused:
+		return
+	# A kill fired from a test, outside this step, is frozen before the body can move.
+	if _pending_kill_record:
+		_finish_kill_record()
+		return
+	if _replaying:
+		_tick_replay()
+		return
+	if _hit_stop_left > 0.0:
+		_hit_stop_left -= delta
+		if _hit_stop_left <= 0.0:
+			_hit_stop_left = 0.0
+			if can_replay():
+				start_replay()
 		return
 	tick_swap(delta)
 	_tick_flip(delta)
@@ -812,6 +854,9 @@ func _physics_process(delta: float) -> void:
 			_fire_latched = false
 	elif Input.is_action_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		fire_sniper()
+		if _pending_kill_record:
+			_finish_kill_record()
+			return
 	_tick_hang(delta)
 	var clip_before := _clip.state
 	_apply_movement(delta)
@@ -820,6 +865,7 @@ func _physics_process(delta: float) -> void:
 	_try_grab_ladder()
 	if _clip.state == ClipState.State.AIRBORNE and clip_before != ClipState.State.AIRBORNE:
 		_air_start_clock = _swap_clock_s
+		_killcam.mark_air_start()
 	if is_flipping() and (_clip.state != ClipState.State.AIRBORNE or _clip.round_over):
 		_clear_flip()
 	if _clip.state == ClipState.State.LANDED and not _clip.round_over:
@@ -829,6 +875,194 @@ func _physics_process(delta: float) -> void:
 	if _clip.state == ClipState.State.LANDED or _clip.round_over:
 		_clear_gadget()
 	_update_tracer(delta)
+	var wiped_out := _clip.state == ClipState.State.LANDED and not _clip.round_over
+	_killcam.push(_capture_killcam_frame(), wiped_out)
+	_kill_downs = PackedStringArray()
+
+
+func killcam_auto_enabled() -> bool:
+	if force_killcam_auto_for_tests:
+		return true
+	var tree := get_tree()
+	return tree != null and get_parent() == tree.current_scene
+
+
+func is_hit_stopping() -> bool:
+	return _hit_stop_left > 0.0
+
+
+func is_replaying() -> bool:
+	return _replaying
+
+
+func is_frozen() -> bool:
+	return is_hit_stopping() or is_replaying()
+
+
+func hit_stop_left() -> float:
+	return _hit_stop_left
+
+
+func cancel_auto_replay() -> void:
+	_hit_stop_left = 0.0
+
+
+func can_replay() -> bool:
+	if not _booted or _replaying or not _clip.round_over:
+		return false
+	if _killcam.is_recording() or _killcam.frame_count() < 1:
+		return false
+	return true
+
+
+func replay_index() -> int:
+	return _replay_index
+
+
+func killcam_frame_count() -> int:
+	return _killcam.frame_count()
+
+
+func killcam_recording() -> bool:
+	return _killcam.is_recording()
+
+
+func killcam_start_index() -> int:
+	return _killcam.start_index()
+
+
+func start_replay() -> bool:
+	if not can_replay():
+		return false
+	_hit_stop_left = 0.0
+	_live_pose = _capture_killcam_frame()
+	_live_pose["velocity"] = velocity
+	_replay_frames = _killcam.ordered()
+	_replay_index = _killcam.start_index()
+	_replaying = true
+	_restore_targets()
+	if _replay_index >= 0 and _replay_index < _replay_frames.size():
+		_apply_replay_frame(_replay_frames[_replay_index])
+	return true
+
+
+func stop_replay() -> void:
+	_hit_stop_left = 0.0
+	if not _replaying:
+		return
+	_replaying = false
+	var played: Array[Dictionary] = []
+	played.append_array(_replay_frames)
+	_replay_frames.clear()
+	_replay_frame = {}
+	_apply_replay_frame(_live_pose)
+	_replay_frame = {}
+	if _live_pose.has("velocity"):
+		velocity = _live_pose["velocity"]
+	for frame in played:
+		_mark_frame_downs(frame)
+	_live_pose = {}
+	clip_changed.emit()
+
+
+func _finish_kill_record() -> void:
+	_pending_kill_record = false
+	_killcam.push(_capture_killcam_frame(), false)
+	_killcam.mark_kill()
+	_killcam.pad_hold(KillcamRecorder.POST_KILL_FRAMES)
+	_kill_downs = PackedStringArray()
+	if killcam_auto_enabled() and can_replay():
+		_hit_stop_left = HIT_STOP_S
+
+
+func _tick_replay() -> void:
+	_replay_index += 1
+	if _replay_index >= _replay_frames.size():
+		stop_replay()
+		return
+	_apply_replay_frame(_replay_frames[_replay_index])
+
+
+func _capture_killcam_frame() -> Dictionary:
+	var frame := {
+		"body": global_transform,
+		"pivot_x": _camera_pivot.rotation.x if _camera_pivot != null else 0.0,
+		"fov": _camera.fov if _camera != null else 70.0,
+		"rifle": _rifle.transform if _rifle != null else Transform3D.IDENTITY,
+		"rifle_on": _rifle.visible if _rifle != null else false,
+		"pistol": _pistol.transform if _pistol != null else Transform3D.IDENTITY,
+		"pistol_on": _pistol.visible if _pistol != null else false,
+		"tracer": _tracer.global_transform if _tracer != null else Transform3D.IDENTITY,
+		"tracer_on": _tracer.visible if _tracer != null else false,
+		"tracer_b": _tracer_bounce.global_transform if _tracer_bounce != null else Transform3D.IDENTITY,
+		"tracer_b_on": _tracer_bounce.visible if _tracer_bounce != null else false,
+		"tape_on": false,
+		"chain": "",
+		"math": "",
+		"ads": _ads,
+		"downs": _kill_downs.duplicate(),
+	}
+	if _gadget != null:
+		frame["gadget"] = _gadget.transform
+		frame["gadget_on"] = _gadget.visible
+	# Read the live tape. While a replay is on screen these getters return the frame, so sample tricks directly.
+	if _replaying and _replay_frame.has("tape_on"):
+		frame["tape_on"] = bool(_replay_frame["tape_on"])
+		frame["chain"] = str(_replay_frame["chain"])
+		frame["math"] = str(_replay_frame["math"])
+	else:
+		var landed_wipe := _clip.state == ClipState.State.LANDED and not _clip.round_over
+		if landed_wipe:
+			frame["tape_on"] = false
+		elif _clip.round_over:
+			frame["tape_on"] = _tricks.chain_text() != ""
+		else:
+			frame["tape_on"] = _tricks.has_trick()
+		frame["chain"] = _tricks.chain_text()
+		frame["math"] = _tricks.math_text()
+	return frame
+
+
+func _apply_replay_frame(frame: Dictionary) -> void:
+	if frame.is_empty():
+		return
+	_replay_frame = frame
+	if frame.has("body"):
+		global_transform = frame["body"]
+	if _camera_pivot != null and frame.has("pivot_x"):
+		_camera_pivot.rotation.x = float(frame["pivot_x"])
+	if _camera != null and frame.has("fov"):
+		_camera.fov = float(frame["fov"])
+	_apply_recorded_node(_rifle, frame, "rifle", "rifle_on")
+	_apply_recorded_node(_pistol, frame, "pistol", "pistol_on")
+	_apply_recorded_node(_gadget, frame, "gadget", "gadget_on")
+	if _tracer != null and frame.has("tracer"):
+		_tracer.global_transform = frame["tracer"]
+		_tracer.visible = bool(frame["tracer_on"])
+	if _tracer_bounce != null and frame.has("tracer_b"):
+		_tracer_bounce.global_transform = frame["tracer_b"]
+		_tracer_bounce.visible = bool(frame["tracer_b_on"])
+	_mark_frame_downs(frame)
+	force_update_transform()
+
+
+func _apply_recorded_node(node: Node3D, frame: Dictionary, transform_key: String, visible_key: String) -> void:
+	if node == null or not frame.has(transform_key):
+		return
+	node.transform = frame[transform_key]
+	if frame.has(visible_key):
+		node.visible = bool(frame[visible_key])
+
+
+func _mark_frame_downs(frame: Dictionary) -> void:
+	if not frame.has("downs") or get_tree() == null:
+		return
+	var names: PackedStringArray = frame["downs"]
+	if names.is_empty():
+		return
+	for node in get_tree().get_nodes_in_group("targets"):
+		if node is TargetDummy and names.has(node.name):
+			(node as TargetDummy).mark_hit()
 
 
 func flips_unlocked() -> bool:
