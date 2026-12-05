@@ -31,6 +31,8 @@ const BOUNCE_BASE := 1000
 const LABEL_BOUNCE := "BOUNCE"
 const LADDER_STALL_BASE := 250
 const LABEL_LADDER_STALL := "LADDER STALL"
+const LADDER_LURCH_BASE := 500
+const LABEL_LADDER_LURCH := "LADDER LURCH"
 const AIM_YAW_DPS := 90.0
 const AIM_TIER_INSTANT_S := 0.05
 const AIM_TIER_CLEAN_S := 0.20
@@ -205,6 +207,16 @@ func register_ladder_stall() -> bool:
 	return true
 
 
+func upgrade_ladder_to_lurch() -> bool:
+	if not _airborne or _settled:
+		return false
+	for index in range(_chain.size() - 1, -1, -1):
+		if _chain[index] == LABEL_LADDER_STALL:
+			_chain[index] = LABEL_LADDER_LURCH
+			return true
+	return false
+
+
 func chain_text() -> String:
 	var parts := PackedStringArray()
 	parts.append_array(_chain)
@@ -352,7 +364,7 @@ func _category(label: String) -> String:
 		return "wallbang"
 	if label == LABEL_BOUNCE:
 		return "bounce"
-	if label == LABEL_LADDER_STALL:
+	if label == LABEL_LADDER_STALL or label == LABEL_LADDER_LURCH:
 		return "ladder"
 	if _is_spin(label):
 		return "spin"
@@ -397,6 +409,8 @@ func _base_for(id: String) -> int:
 			return BOUNCE_BASE
 		LABEL_LADDER_STALL:
 			return LADDER_STALL_BASE
+		LABEL_LADDER_LURCH:
+			return LADDER_LURCH_BASE
 		LABEL_NO_SCOPE:
 			return NO_SCOPE_BASE
 		LABEL_QUICKSCOPE:

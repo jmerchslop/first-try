@@ -46,6 +46,9 @@ const PAUSE_TAP_FLASH_S := 0.15
 const LADDER_HANG_MAX_S := 1.2
 const LADDER_HANG_OFFSET_M := 0.55
 const LADDER_SIDE_CLAMP_M := 0.3
+const LADDER_LURCH_LOCK_S := 0.10
+const LADDER_LURCH_PUSH_MPS := 5.0
+const LADDER_LURCH_UP_MPS := 3.0
 
 signal clip_changed
 
@@ -612,14 +615,30 @@ func ladder_let_go() -> void:
 	_end_hang("let go")
 
 
+func ladder_lurch() -> bool:
+	if not is_hanging():
+		return false
+	var age := LADDER_HANG_MAX_S - _hang_left
+	if age < LADDER_LURCH_LOCK_S:
+		return false
+	var outward := (_hang_ladder.get_meta("outward") as Vector3).normalized()
+	_tricks.set_airborne(true)
+	_take_drain_snap()
+	if _tricks.upgrade_ladder_to_lurch():
+		_commit_trick()
+	_end_hang("lurch")
+	velocity = outward * LADDER_LURCH_PUSH_MPS + Vector3.UP * LADDER_LURCH_UP_MPS
+	clip_changed.emit()
+	return true
+
+
 func _tick_hang(delta: float) -> void:
 	if not is_hanging():
 		return
 	if _clip.round_over:
 		_end_hang("round over")
 		return
-	if Input.is_action_just_pressed("jump"):
-		ladder_let_go()
+	if Input.is_action_just_pressed("jump") and ladder_lurch():
 		return
 	_hang_left -= delta
 	if _hang_left <= 0.0:
