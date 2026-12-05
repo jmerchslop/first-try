@@ -21,20 +21,23 @@ const VIEW_KICK_DEG := 2.0
 const VIEW_KICK_RETURN_DEG := 18.0
 const PITCH_LIMIT_DEG := 89.0
 const WORLD_MASK := 1
-const INTERVENTION_SCENE := preload("res://assets/weapons/FirstTry_Intervention_Sniper.glb")
+const SNIPER_VIEWMODEL_SCENE := preload("res://assets/models/weapons/sniper_viewmodel.glb")
 # Hip viewmodel, in Camera3D space (+X right, +Y up, -Z forward), metres and degrees.
-const VIEWMODEL_POSITION := Vector3(0.18, -0.14, -0.44)
-const VIEWMODEL_ROTATION_DEG := Vector3(2.0, 4.0, -3.0)
-const VIEWMODEL_SCALE := 0.50
+# The glb is already in metres. Scale stays 1. The grip is the root and the barrel points -Z.
+const VIEWMODEL_POSITION := Vector3(0.26, -0.28, -0.85)
+const VIEWMODEL_ROTATION_DEG := Vector3(4.0, 0.0, 0.0)
+const VIEWMODEL_SCALE := 1.0
 # The gun draws with its own fixed vertical FOV, so the FOV slider (70-120) never resizes it.
 const VIEWMODEL_FOV := 50.0
 # Pulls the gun's depth toward the camera so walls never cut through it.
 const VIEWMODEL_Z_CLIP_SCALE := 0.50
-# Barrel tip in the glb's own space (bore centre, front of the muzzle brake).
-const MUZZLE_LOCAL := Vector3(0.0, 0.012, -1.135)
+# Muzzle empty, in the viewmodel's own space. The bore points down local -Z.
+const MUZZLE_LOCAL := Vector3(0.0, 0.092, -0.850)
 const SWAP_ANIM_S := 0.30
-const SWAP_DIP_Y_M := 0.32
-const SWAP_DIP_PITCH_DEG := 28.0
+# The full-size rifle already fills the lower right. A vertical drop pushes the stock off
+# screen, so the swap dip is the nose-down pitch and the extra drop stays at zero.
+const SWAP_DIP_Y_M := 0.0
+const SWAP_DIP_PITCH_DEG := 32.0
 const INSPECT_ANIM_S := 0.60
 const INSPECT_FIRE_LOCK_S := 0.25
 const INSPECT_POS := Vector3(-0.16, 0.11, -0.04)
@@ -934,21 +937,34 @@ func _build_rifle() -> void:
 	rifle.rotation_degrees = VIEWMODEL_ROTATION_DEG
 	rifle.scale = Vector3.ONE * VIEWMODEL_SCALE
 	_camera.add_child(rifle)
-	var imported := INTERVENTION_SCENE.instantiate()
-	var mesh := imported.get_node("FirstTry_SniperRifle") as MeshInstance3D
-	mesh.owner = null
-	imported.remove_child(mesh)
-	mesh.transform = Transform3D.IDENTITY
-	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	for surface in mesh.mesh.get_surface_count():
-		mesh.set_surface_override_material(surface, _viewmodel_material(mesh.mesh.surface_get_material(surface)))
-	rifle.add_child(mesh)
+	var imported := SNIPER_VIEWMODEL_SCENE.instantiate()
+	var viewmodel := imported.get_node("SniperViewmodel") as Node3D
+	viewmodel.owner = null
+	imported.remove_child(viewmodel)
+	viewmodel.position = Vector3.ZERO
+	viewmodel.rotation = Vector3.ZERO
+	viewmodel.scale = Vector3.ONE
+	rifle.add_child(viewmodel)
 	imported.free()
+	_prepare_viewmodel_meshes(viewmodel)
 	var muzzle := Marker3D.new()
 	muzzle.name = "Muzzle"
 	muzzle.position = MUZZLE_LOCAL
 	rifle.add_child(muzzle)
 	_rifle = rifle
+
+
+func _prepare_viewmodel_meshes(root: Node) -> void:
+	if root is MeshInstance3D:
+		var mesh := root as MeshInstance3D
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if mesh.mesh != null:
+			for surface in mesh.mesh.get_surface_count():
+				var source := mesh.mesh.surface_get_material(surface)
+				if source is BaseMaterial3D:
+					mesh.set_surface_override_material(surface, _viewmodel_material(source))
+	for child in root.get_children():
+		_prepare_viewmodel_meshes(child)
 
 
 func _viewmodel_material(source: Material) -> BaseMaterial3D:
