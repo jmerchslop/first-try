@@ -153,7 +153,7 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey or event is InputEventJoypadButton or event is InputEventJoypadMotion or event is InputEventAction:
 		get_viewport().set_input_as_handled()
-	if not event.pressed:
+	if not event.is_pressed():
 		return
 	if _moves_previous(event):
 		_shift(-1)
@@ -328,7 +328,7 @@ func _is_close_request(event: InputEvent) -> bool:
 
 func _is_reset(event: InputEvent) -> bool:
 	if event is InputEventAction:
-		return (event as InputEventAction).action == "reset_drop" and event.pressed
+		return (event as InputEventAction).action == "reset_drop" and event.is_pressed()
 	return event.is_action_pressed("reset_drop")
 
 
@@ -345,12 +345,12 @@ func _moves_next(event: InputEvent) -> bool:
 
 
 func _key_pressed(event: InputEvent, keycode: Key) -> bool:
-	if not event.pressed or not event is InputEventKey:
+	if not event.is_pressed() or not event is InputEventKey:
 		return false
 	return (event as InputEventKey).physical_keycode == keycode
 
 
 func _button_pressed(event: InputEvent, button: JoyButton) -> bool:
-	if not event.pressed or not event is InputEventJoypadButton:
+	if not event.is_pressed() or not event is InputEventJoypadButton:
 		return false
 	return (event as InputEventJoypadButton).button_index == button

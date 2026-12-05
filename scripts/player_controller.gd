@@ -730,7 +730,7 @@ func _clear_flip() -> void:
 
 
 func _is_flip_press(event: InputEvent, keycode: Key, button: JoyButton) -> bool:
-	if not event.pressed or event.is_echo():
+	if not event.is_pressed() or event.is_echo():
 		return false
 	if event is InputEventKey:
 		return (event as InputEventKey).physical_keycode == keycode
