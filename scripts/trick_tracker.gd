@@ -29,6 +29,8 @@ const WALLBANG_BASE := 900
 const LABEL_WALLBANG := "WALLBANG"
 const BOUNCE_BASE := 1000
 const LABEL_BOUNCE := "BOUNCE"
+const LADDER_STALL_BASE := 250
+const LABEL_LADDER_STALL := "LADDER STALL"
 const AIM_YAW_DPS := 90.0
 const AIM_TIER_INSTANT_S := 0.05
 const AIM_TIER_CLEAN_S := 0.20
@@ -196,6 +198,13 @@ func register_bounce() -> bool:
 	return true
 
 
+func register_ladder_stall() -> bool:
+	if not _airborne or _settled:
+		return false
+	_chain.append(LABEL_LADDER_STALL)
+	return true
+
+
 func chain_text() -> String:
 	var parts := PackedStringArray()
 	parts.append_array(_chain)
@@ -343,6 +352,8 @@ func _category(label: String) -> String:
 		return "wallbang"
 	if label == LABEL_BOUNCE:
 		return "bounce"
+	if label == LABEL_LADDER_STALL:
+		return "ladder"
 	if _is_spin(label):
 		return "spin"
 	return "scope"
@@ -384,6 +395,8 @@ func _base_for(id: String) -> int:
 			return WALLBANG_BASE
 		LABEL_BOUNCE:
 			return BOUNCE_BASE
+		LABEL_LADDER_STALL:
+			return LADDER_STALL_BASE
 		LABEL_NO_SCOPE:
 			return NO_SCOPE_BASE
 		LABEL_QUICKSCOPE:

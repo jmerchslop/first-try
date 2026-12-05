@@ -43,6 +43,9 @@ const INSPECT_FIRE_LOCK_S := 0.25
 const INSPECT_POS := Vector3(-0.16, 0.11, -0.04)
 const INSPECT_ROT_DEG := Vector3(-6.0, 34.0, -14.0)
 const PAUSE_TAP_FLASH_S := 0.15
+const LADDER_HANG_MAX_S := 1.2
+const LADDER_HANG_OFFSET_M := 0.55
+const LADDER_SIDE_CLAMP_M := 0.3
 
 signal clip_changed
 
@@ -54,6 +57,7 @@ var shot_passed_wallbang: bool = false
 var shot_bounced: bool = false
 var last_bounce_point: Vector3 = Vector3.ZERO
 var last_bounce_dir: Vector3 = Vector3.ZERO
+var ladder_release_reason: String = ""
 
 var _clip := ClipState.new()
 var _camera_pivot: Node3D
@@ -77,6 +81,9 @@ var _swap_clock_s: float = 0.0
 var _swap_left_s: float = 0.0
 var _swap_first_tap_s: float = -1.0
 var _inspect_left_s: float = 0.0
+var _hang_ladder: Node3D = null
+var _hang_left: float = 0.0
+var _used_ladders: Array[String] = []
 var _pause_tap_clock: float = -1.0
 var _pause_flash_start: float = -1.0
 var _pause_flash_closed: bool = true
@@ -358,6 +365,10 @@ func teleport_to_drop(index: int) -> void:
 	if index < 1 or index > _spawns.size():
 		return
 	var spawn := _spawns[index - 1]
+	_hang_ladder = null
+	_hang_left = 0.0
+	_used_ladders.clear()
+	ladder_release_reason = ""
 	velocity = Vector3.ZERO
 	global_transform = spawn.global_transform
 	global_position = spawn.global_position + Vector3(0.0, 0.02, 0.0)
@@ -572,9 +583,12 @@ func _physics_process(delta: float) -> void:
 		_ads_hold_s += delta
 	if Input.is_action_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		fire_sniper()
+	_tick_hang(delta)
 	var clip_before := _clip.state
 	_apply_movement(delta)
-	_clip.note_floor(is_on_floor())
+	if not is_hanging():
+		_clip.note_floor(is_on_floor())
+	_try_grab_ladder()
 	if _clip.state == ClipState.State.AIRBORNE and clip_before != ClipState.State.AIRBORNE:
 		_air_start_clock = _swap_clock_s
 	if _clip.state == ClipState.State.LANDED and not _clip.round_over:
@@ -584,7 +598,102 @@ func _physics_process(delta: float) -> void:
 	_update_tracer(delta)
 
 
+func is_hanging() -> bool:
+	return _hang_ladder != null
+
+
+func hang_time_left() -> float:
+	return _hang_left
+
+
+func ladder_let_go() -> void:
+	if not is_hanging():
+		return
+	_end_hang("let go")
+
+
+func _tick_hang(delta: float) -> void:
+	if not is_hanging():
+		return
+	if _clip.round_over:
+		_end_hang("round over")
+		return
+	if Input.is_action_just_pressed("jump"):
+		ladder_let_go()
+		return
+	_hang_left -= delta
+	if _hang_left <= 0.0:
+		_end_hang("time")
+
+
+func _end_hang(reason: String) -> void:
+	velocity = Vector3.ZERO
+	_hang_ladder = null
+	_hang_left = 0.0
+	ladder_release_reason = reason
+
+
+func _try_grab_ladder() -> void:
+	if is_hanging() or _clip.state != ClipState.State.AIRBORNE or _clip.round_over:
+		return
+	if is_on_floor() or velocity.y > 0.0:
+		return
+	for node in get_tree().get_nodes_in_group("grab_ladder"):
+		if not node is Node3D:
+			continue
+		var ladder := node as Node3D
+		if _used_ladders.has(ladder.name):
+			continue
+		if not _feet_in_grab_zone(ladder):
+			continue
+		_begin_hang(ladder)
+		return
+
+
+func _feet_in_grab_zone(ladder: Node3D) -> bool:
+	var outward := ladder.get_meta("outward") as Vector3
+	var y_min := float(ladder.get_meta("y_min"))
+	var y_max := float(ladder.get_meta("y_max"))
+	var feet := global_position
+	if feet.y < y_min or feet.y > y_max:
+		return false
+	var delta := feet - ladder.global_position
+	var along := delta.dot(outward)
+	if along < -0.3 or along > 1.3:
+		return false
+	var side_axis := Vector3.UP.cross(outward)
+	if side_axis.length_squared() < 0.0001:
+		return false
+	side_axis = side_axis.normalized()
+	return absf(delta.dot(side_axis)) <= 0.9
+
+
+func _begin_hang(ladder: Node3D) -> void:
+	var outward := (ladder.get_meta("outward") as Vector3).normalized()
+	var side_axis := Vector3.UP.cross(outward).normalized()
+	var feet := global_position
+	var side := (feet - ladder.global_position).dot(side_axis)
+	var clamped := clampf(side, -LADDER_SIDE_CLAMP_M, LADDER_SIDE_CLAMP_M)
+	var hang_top := float(ladder.get_meta("hang_top_y"))
+	global_position = ladder.global_position + outward * LADDER_HANG_OFFSET_M + side_axis * clamped
+	global_position.y = minf(feet.y, hang_top)
+	velocity = Vector3.ZERO
+	_hang_ladder = ladder
+	_hang_left = LADDER_HANG_MAX_S
+	_used_ladders.append(ladder.name)
+	ladder_release_reason = ""
+	_tricks.set_airborne(true)
+	_take_drain_snap()
+	if _tricks.register_ladder_stall():
+		_commit_trick()
+	force_update_transform()
+	clip_changed.emit()
+
+
 func _apply_movement(delta: float) -> void:
+	if is_hanging():
+		velocity = Vector3.ZERO
+		return
 	var input_dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var wish := global_transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)
 	wish.y = 0.0
@@ -681,7 +790,7 @@ func _take_drain_snap() -> void:
 	_snap_draining = _draining
 
 
-## Trick inputs are fast airborne yaw, a scored Switchback, a scored Y-Y, or a scored inspect.
+## Trick inputs are fast airborne yaw, a scored Switchback, a scored Y-Y, a scored inspect, or a ladder grab.
 ## A pause tap is not a trick input: it does not reset idle, drain, or aim-settle.
 func _commit_trick() -> void:
 	if _snap_draining:

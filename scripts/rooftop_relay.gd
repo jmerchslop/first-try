@@ -1,7 +1,7 @@
 extends Node3D
 
-## Rooftop Relay greybox. Platforms, cover, and ladders are solid scenery.
-## Shots bounce once off ricochet plates, pierce one wallbangable panel, and stop on slate. Open sky is -Z.
+## Rooftop Relay greybox. Platforms, cover, and LadderB are solid scenery.
+## LadderA is a grab rail with no collision. Shots bounce once off ricochet plates, pierce one wallbangable panel, and stop on slate. Open sky is -Z.
 
 const SPAWN_FEET: Array[Vector3] = [
 	Vector3(0.0, 6.0, 14.2),
@@ -34,7 +34,6 @@ func _build() -> void:
 	var green := _mat("#16A34A")
 	var yellow := _mat("#EAB308")
 	var tower := _mat("#A16207")
-	var ladder := _mat("#FACC15")
 	var red := _mat("#DC2626")
 	var red_dark := _mat("#991B1B")
 	var atrium := _mat("#94A3B8")
@@ -72,8 +71,8 @@ func _build() -> void:
 	_box(combiner, "Drop3Platform", Vector3(5.5, 0.4, 5.5), Vector3(TOWER_A_X, 23.8, TOWER_A_Z), yellow)
 	_box(combiner, "Drop3BColumn", Vector3(3.2, 22, 3.2), Vector3(tower_b_x, 11, tower_b_z), tower)
 	_box(combiner, "Drop3BPlatform", Vector3(5.0, 0.4, 5.0), Vector3(tower_b_x, 21.8, tower_b_z), yellow)
-	_ladder(combiner, "LadderA", TOWER_A_X - 2.9, TOWER_A_Z, 20.0, ladder)
-	_ladder(combiner, "LadderB", tower_b_x + 1.85, tower_b_z, 18.0, ladder)
+	_ladder(combiner, "LadderB", tower_b_x + 1.85, tower_b_z, 18.0, tower)
+	_build_grab_ladder()
 
 	# 1.5m-wide crane boom, top face at Y=38, over the courtyard.
 	_box(combiner, "CraneMast", Vector3(1.5, 37.6, 1.5), Vector3(-18.5, 18.8, -1), red_dark)
@@ -134,6 +133,46 @@ func _build() -> void:
 		target.name = "Target_%d" % (index + 1)
 		target.position = spots[index]
 		targets.add_child(target)
+
+
+func _build_grab_ladder() -> void:
+	var ladders := Node3D.new()
+	ladders.name = "GrabLadders"
+	add_child(ladders)
+	var ladder := Node3D.new()
+	ladder.name = "LadderA"
+	ladder.position = Vector3(13.1, 0.0, 8.0)
+	ladder.add_to_group("grab_ladder")
+	ladder.set_meta("outward", Vector3(-1.0, 0.0, 0.0))
+	ladder.set_meta("y_min", 2.0)
+	ladder.set_meta("y_max", 25.0)
+	ladder.set_meta("hang_top_y", 24.0)
+	var yellow := _mat("#FACC15", 0.55, 0.05)
+	yellow.emission_enabled = true
+	yellow.emission = Color("#FACC15")
+	yellow.emission_energy_multiplier = 0.5
+	var rail := MeshInstance3D.new()
+	rail.name = "Rail"
+	var rail_mesh := BoxMesh.new()
+	rail_mesh.size = Vector3(0.12, 23.25, 0.12)
+	rail.mesh = rail_mesh
+	rail.position = Vector3(0.0, 12.375, 0.0)
+	rail.material_override = yellow
+	ladder.add_child(rail)
+	var rung_y := 1.8
+	var rung_index := 0
+	while rung_y < 23.9:
+		var rung := MeshInstance3D.new()
+		rung.name = "Rung%d" % rung_index
+		var rung_mesh := BoxMesh.new()
+		rung_mesh.size = Vector3(0.28, 0.1, 0.8)
+		rung.mesh = rung_mesh
+		rung.position = Vector3(0.0, rung_y, 0.0)
+		rung.material_override = yellow
+		ladder.add_child(rung)
+		rung_y += 1.75
+		rung_index += 1
+	ladders.add_child(ladder)
 
 
 func _ladder(parent: Node, prefix: String, face_x: float, z: float, top_y: float, mat: StandardMaterial3D) -> void:
