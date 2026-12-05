@@ -554,7 +554,8 @@ func fire_sniper() -> bool:
 	if kills >= 1 and _clip.register_kill_shot(kills):
 		if _pause_shot_window_open(shot_airborne):
 			_tricks.set_airborne(true)
-			_tricks.register_pause_shot()
+			if not _tricks.upgrade_pause_to_shot():
+				_tricks.register_pause_shot()
 		if shot_bounced and kills_after_bounce >= 1:
 			_tricks.register_bounce()
 		if shot_passed_wallbang:
@@ -1020,6 +1021,10 @@ func menu_tap_pressed() -> void:
 	_pause_tap_clock = _swap_clock_s
 	_pause_flash_start = _swap_clock_s
 	_pause_flash_closed = false
+	if _clip.state == ClipState.State.AIRBORNE and not _clip.round_over:
+		_tricks.set_airborne(true)
+		if _tricks.register_pause():
+			clip_changed.emit()
 
 
 func close_pause_flash() -> void:
