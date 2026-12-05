@@ -33,6 +33,7 @@ var _flash := 0.0
 var _seen_hits := 0
 var _building_ui := false
 var _cross: Control
+var _cross_shadow: Control
 var _view_laid_for := Rect2()
 var _banner: VBoxContainer
 var _banner_title: Label
@@ -126,6 +127,12 @@ func set_paused(should_pause: bool) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and (event as InputEventKey).echo:
 		return
+	if event is InputEventKey:
+		var key := event as InputEventKey
+		if key.physical_keycode == KEY_F11 and key.pressed:
+			WindowFit.toggle_fullscreen(get_window())
+			get_viewport().set_input_as_handled()
+			return
 	if event.is_action_pressed("pause"):
 		if _menu_tap_allowed():
 			if _player.pause_flash_active():
@@ -396,6 +403,24 @@ func _build_play_hud() -> void:
 	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_fill(holder)
 	add_child(holder)
+	_cross_shadow = Control.new()
+	_cross_shadow.name = "CrosshairShadow"
+	_cross_shadow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cross_shadow.size = Vector2(18, 18)
+	_cross_shadow.custom_minimum_size = Vector2(18, 18)
+	holder.add_child(_cross_shadow)
+	var shadow_h := ColorRect.new()
+	shadow_h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shadow_h.color = Color(0, 0, 0, 0.55)
+	shadow_h.position = Vector2(-1, 7)
+	shadow_h.size = Vector2(20, 4)
+	_cross_shadow.add_child(shadow_h)
+	var shadow_v := ColorRect.new()
+	shadow_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shadow_v.color = Color(0, 0, 0, 0.55)
+	shadow_v.position = Vector2(7, -1)
+	shadow_v.size = Vector2(4, 20)
+	_cross_shadow.add_child(shadow_v)
 	_cross = Control.new()
 	_cross.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_cross.size = Vector2(18, 18)
@@ -423,6 +448,8 @@ func _layout_crosshair() -> void:
 		return
 	var center := view.position + view.size * 0.5
 	_cross.position = center - _cross.size * 0.5
+	if _cross_shadow != null:
+		_cross_shadow.position = _cross.position
 
 
 func _build_scope() -> void:

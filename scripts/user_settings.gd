@@ -26,6 +26,11 @@ var save_path: String = "user://settings.cfg"
 func _ready() -> void:
 	live = self
 	load_settings()
+	call_deferred("_fit_window")
+
+
+func _fit_window() -> void:
+	WindowFit.apply_to(get_window())
 
 
 func set_mouse_sensitivity(value: float) -> void:
