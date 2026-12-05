@@ -28,7 +28,8 @@ var _fov_label: Label
 var _flash := 0.0
 var _seen_hits := 0
 var _building_ui := false
-var _scope_laid_for := Vector2.ZERO
+var _cross: Control
+var _view_laid_for := Rect2()
 var _banner: VBoxContainer
 var _banner_title: Label
 var _banner_callout: Label
@@ -96,10 +97,11 @@ func _process(delta: float) -> void:
 	if not get_tree().paused:
 		_pulse_phase += delta
 	_apply_tape_pulse()
-	var view_size := get_viewport().get_visible_rect().size
-	if view_size != _scope_laid_for and view_size.x > 0.0:
-		_scope_laid_for = view_size
+	var view := get_viewport().get_visible_rect()
+	if view != _view_laid_for and view.size.x > 0.0:
+		_view_laid_for = view
 		_layout_scope_marks(64.0, 26.0, 3.0)
+		_layout_crosshair()
 	if _player.confirmed_hits_serial != _seen_hits:
 		_seen_hits = _player.confirmed_hits_serial
 		_flash = 0.15
@@ -303,14 +305,17 @@ func _build_play_hud() -> void:
 	column.add_child(_drop_label)
 	column.add_child(_hint_label)
 
-	var center := CenterContainer.new()
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_fill(center)
-	add_child(center)
-	var cross := Control.new()
-	cross.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	cross.custom_minimum_size = Vector2(18, 18)
-	center.add_child(cross)
+	var holder := Control.new()
+	holder.name = "Crosshair"
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fill(holder)
+	add_child(holder)
+	_cross = Control.new()
+	_cross.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cross.size = Vector2(18, 18)
+	_cross.custom_minimum_size = Vector2(18, 18)
+	holder.add_child(_cross)
+	var cross := _cross
 	_cross_h = ColorRect.new()
 	_cross_h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_cross_h.position = Vector2(0, 8)
@@ -321,6 +326,17 @@ func _build_play_hud() -> void:
 	_cross_v.position = Vector2(8, 0)
 	_cross_v.size = Vector2(2, 18)
 	cross.add_child(_cross_v)
+	_layout_crosshair()
+
+
+func _layout_crosshair() -> void:
+	if _cross == null:
+		return
+	var view := get_viewport().get_visible_rect()
+	if view.size.x <= 0.0:
+		return
+	var center := view.position + view.size * 0.5
+	_cross.position = center - _cross.size * 0.5
 
 
 func _build_scope() -> void:
@@ -345,8 +361,8 @@ func _layout_scope() -> void:
 func _layout_scope_marks(gap: float, arm: float, thick: float) -> void:
 	for child in _scope.get_children():
 		child.queue_free()
-	var size := get_viewport().get_visible_rect().size
-	var center := size * 0.5
+	var view := get_viewport().get_visible_rect()
+	var center := view.position + view.size * 0.5
 	var corners: Array[Vector2] = [
 		Vector2(-1, -1),
 		Vector2(1, -1),
