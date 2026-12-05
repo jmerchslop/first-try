@@ -1,7 +1,7 @@
 extends Node3D
 
-## Rooftop Relay greybox. Platforms, cover, plates, and ladders are solid scenery.
-## Shots do not bounce. They pierce one wallbangable panel, then stop on slate. Open sky is -Z.
+## Rooftop Relay greybox. Platforms, cover, and ladders are solid scenery.
+## Shots bounce once off ricochet plates, pierce one wallbangable panel, and stop on slate. Open sky is -Z.
 
 const SPAWN_FEET: Array[Vector3] = [
 	Vector3(0.0, 6.0, 14.2),
@@ -37,7 +37,6 @@ func _build() -> void:
 	var ladder := _mat("#FACC15")
 	var red := _mat("#DC2626")
 	var red_dark := _mat("#991B1B")
-	var cyan := _mat("#38BDF8", 0.32, 0.55)
 	var atrium := _mat("#94A3B8")
 
 	var combiner := CSGCombiner3D.new()
@@ -86,9 +85,6 @@ func _build() -> void:
 	_box(combiner, "CoverNorth", Vector3(2.2, 1.8, 2.0), Vector3(5.2, 0.9, -11.2), wall_mat)
 	_box(combiner, "CoverFarWest", Vector3(1.8, 2.2, 1.8), Vector3(-13.5, 1.1, -6.0), wall_mat)
 
-	_box(combiner, "PlateA", Vector3(2.4, 1.5, 0.12), Vector3(-12.4, 1.35, -10.2), cyan, Vector3(0, 18, -48))
-	_box(combiner, "PlateB", Vector3(2.0, 1.35, 0.12), Vector3(-11.8, 1.45, -7.4), cyan, Vector3(0, -12, -36))
-
 	combiner.use_collision = true
 
 	var bang := _mat("#F59E0B")
@@ -100,6 +96,15 @@ func _build() -> void:
 	add_child(cover)
 	_wallbang_panel(cover, "WallbangPanel_3", Vector3(4.02, 1.1, 0.91), Vector3(0.0, -16.8, 0.0), bang)
 	_wallbang_panel(cover, "WallbangPanel_2", Vector3(-6.25, 1.1, -1.15), Vector3(0.0, 22.1, 0.0), bang)
+
+	var ricochet := Node3D.new()
+	ricochet.name = "RicochetCover"
+	add_child(ricochet)
+	var plate_mat := _mat("#7DD3FC", 0.2, 0.8)
+	plate_mat.emission_enabled = true
+	plate_mat.emission = Color("#22D3EE")
+	plate_mat.emission_energy_multiplier = 0.35
+	_ricochet_plate(ricochet, "RicochetPlate_1", Vector3(9.5, 1.4, 3.4), Vector3(0.0, -10.0, 0.0), plate_mat)
 
 	var points := Node3D.new()
 	points.name = "DropPoints"
@@ -139,6 +144,28 @@ func _ladder(parent: Node, prefix: String, face_x: float, z: float, top_y: float
 		_box(parent, "%sRung%d" % [prefix, count], Vector3(0.28, 0.1, 0.8), Vector3(face_x, y, z), mat)
 		y += 1.75
 		count += 1
+
+
+func _ricochet_plate(parent: Node, plate_name: String, pos: Vector3, rot_deg: Vector3, mat: StandardMaterial3D) -> void:
+	var body := StaticBody3D.new()
+	body.name = plate_name
+	body.position = pos
+	body.rotation_degrees = rot_deg
+	body.collision_layer = 1
+	body.collision_mask = 0
+	body.add_to_group("ricochet")
+	var shape := CollisionShape3D.new()
+	var box_shape := BoxShape3D.new()
+	box_shape.size = Vector3(2.4, 2.8, 0.12)
+	shape.shape = box_shape
+	body.add_child(shape)
+	var mesh := MeshInstance3D.new()
+	var box_mesh := BoxMesh.new()
+	box_mesh.size = Vector3(2.4, 2.8, 0.12)
+	mesh.mesh = box_mesh
+	mesh.material_override = mat
+	body.add_child(mesh)
+	parent.add_child(body)
 
 
 func _wallbang_panel(parent: Node, panel_name: String, pos: Vector3, rot_deg: Vector3, mat: StandardMaterial3D) -> void:

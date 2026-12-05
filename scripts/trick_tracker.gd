@@ -27,6 +27,8 @@ const LABEL_PAUSE_SHOT := "PAUSE SHOT"
 const PAUSE_SHOT_WINDOW_S := 0.35
 const WALLBANG_BASE := 900
 const LABEL_WALLBANG := "WALLBANG"
+const BOUNCE_BASE := 1000
+const LABEL_BOUNCE := "BOUNCE"
 const AIM_YAW_DPS := 90.0
 const AIM_TIER_INSTANT_S := 0.05
 const AIM_TIER_CLEAN_S := 0.20
@@ -187,6 +189,13 @@ func register_wallbang() -> bool:
 	return true
 
 
+func register_bounce() -> bool:
+	if _settled:
+		return false
+	_chain.append(LABEL_BOUNCE)
+	return true
+
+
 func chain_text() -> String:
 	var parts := PackedStringArray()
 	parts.append_array(_chain)
@@ -332,6 +341,8 @@ func _category(label: String) -> String:
 		return "pause"
 	if label == LABEL_WALLBANG:
 		return "wallbang"
+	if label == LABEL_BOUNCE:
+		return "bounce"
 	if _is_spin(label):
 		return "spin"
 	return "scope"
@@ -371,6 +382,8 @@ func _base_for(id: String) -> int:
 			return PAUSE_SHOT_BASE
 		LABEL_WALLBANG:
 			return WALLBANG_BASE
+		LABEL_BOUNCE:
+			return BOUNCE_BASE
 		LABEL_NO_SCOPE:
 			return NO_SCOPE_BASE
 		LABEL_QUICKSCOPE:

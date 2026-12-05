@@ -13,6 +13,8 @@ const FIRE_RANGE_M := 200.0
 const FIRE_INTERVAL_S := 0.70
 const PIERCE_MAX_TARGETS := 4
 const WALLBANG_MAX_LAYERS := 1
+const RICOCHET_MAX_BOUNCES := 1
+const RICOCHET_TRACER_SECONDS := 0.30
 const COLLATERAL_MIN := 2
 const TRACER_SECONDS := 0.10
 const VIEW_KICK_DEG := 2.0
@@ -46,11 +48,15 @@ var last_collider_name: String = ""
 var last_shot_kill_names: PackedStringArray = PackedStringArray()
 var last_shot_end: Vector3 = Vector3.ZERO
 var shot_passed_wallbang: bool = false
+var shot_bounced: bool = false
+var last_bounce_point: Vector3 = Vector3.ZERO
+var last_bounce_dir: Vector3 = Vector3.ZERO
 
 var _clip := ClipState.new()
 var _camera_pivot: Node3D
 var _camera: Camera3D
 var _tracer: MeshInstance3D
+var _tracer_bounce: MeshInstance3D
 var _spawns: Array[Marker3D] = []
 var _gravity: float = 9.8
 var _pitch: float = 0.0
@@ -365,6 +371,8 @@ func teleport_to_drop(index: int) -> void:
 	_apply_swap_pose()
 	_tracer_left = 0.0
 	_tracer.visible = false
+	if _tracer_bounce != null:
+		_tracer_bounce.visible = false
 	_clip.reset_clip(index)
 	_restore_targets()
 	_tricks.clear()
@@ -396,6 +404,9 @@ func aim_pitch_degrees(degrees: float) -> void:
 
 func fire_sniper() -> bool:
 	shot_passed_wallbang = false
+	shot_bounced = false
+	last_bounce_point = Vector3.ZERO
+	last_bounce_dir = Vector3.ZERO
 	if not _booted or _camera == null:
 		return false
 	if get_tree() != null and get_tree().paused:
@@ -411,29 +422,38 @@ func fire_sniper() -> bool:
 	_hold_drain()
 	_cancel_inspect()
 	close_pause_flash()
-	var origin := _camera.global_position
+	var camera_origin := _camera.global_position
 	var forward := -_camera.global_transform.basis.z
 	var direction := shot_direction(forward)
-	var end := origin + direction * FIRE_RANGE_M
+	var leg_origin := camera_origin
+	var travelled := 0.0
 	_cooldown = FIRE_INTERVAL_S
 	_clip.register_shot()
 	var exclude: Array[RID] = [get_rid()]
 	var kills := 0
+	var kills_after_bounce := 0
 	var kill_names := PackedStringArray()
-	var tracer_end := end
+	var tracer_end := leg_origin + direction * FIRE_RANGE_M
 	var first_name := ""
 	var saw_first := false
 	var wallbang_layers := 0
+	var bounces := 0
 	while kills < PIERCE_MAX_TARGETS:
-		var query := PhysicsRayQueryParameters3D.create(origin, end)
+		var remaining := FIRE_RANGE_M - travelled
+		if remaining <= 0.05:
+			break
+		var leg_end := leg_origin + direction * remaining
+		var query := PhysicsRayQueryParameters3D.create(leg_origin, leg_end)
 		query.collision_mask = WORLD_MASK
 		query.collide_with_bodies = true
 		query.collide_with_areas = false
 		query.exclude = exclude.duplicate()
 		var hit := get_world_3d().direct_space_state.intersect_ray(query)
 		if hit.is_empty():
+			tracer_end = leg_end
 			break
-		tracer_end = hit.get("position") as Vector3
+		var hit_pos := hit.get("position") as Vector3
+		tracer_end = hit_pos
 		var collider := hit.get("collider") as Object
 		var hit_name := ""
 		if collider is Node:
@@ -449,6 +469,22 @@ func fire_sniper() -> bool:
 			if dummy.mark_hit():
 				kills += 1
 				kill_names.append(dummy.name)
+				if bounces > 0:
+					kills_after_bounce += 1
+			continue
+		if collider is CollisionObject3D and (collider as Node).is_in_group("ricochet") and bounces < RICOCHET_MAX_BOUNCES:
+			var normal := (hit.get("normal") as Vector3).normalized()
+			var bounced := direction.bounce(normal)
+			if bounced.length_squared() < 0.0001 or normal.length_squared() < 0.5:
+				break
+			bounces += 1
+			shot_bounced = true
+			last_bounce_point = hit_pos
+			direction = bounced.normalized()
+			last_bounce_dir = direction
+			exclude.append((collider as CollisionObject3D).get_rid())
+			travelled += leg_origin.distance_to(hit_pos)
+			leg_origin = hit_pos + normal * 0.02
 			continue
 		if collider is CollisionObject3D and (collider as Node).is_in_group("wallbangable") and wallbang_layers < WALLBANG_MAX_LAYERS:
 			wallbang_layers += 1
@@ -464,13 +500,15 @@ func fire_sniper() -> bool:
 		if _pause_shot_window_open(shot_airborne):
 			_tricks.set_airborne(true)
 			_tricks.register_pause_shot()
+		if shot_bounced and kills_after_bounce >= 1:
+			_tricks.register_bounce()
 		if shot_passed_wallbang:
 			_tricks.register_wallbang()
 		_tricks.commit_aim_settle(_aim_bonus_for(shot_airborne))
 		_tricks.settle_kill(_clip.kills, _ads, _ads_hold_s)
 		confirmed_hits_serial += 1
 		clip_changed.emit()
-	_show_tracer(origin, tracer_end)
+	_show_shot_tracers(camera_origin, tracer_end)
 	# Kick is applied after the ray so it cannot move the shot that just fired.
 	_kick = deg_to_rad(VIEW_KICK_DEG)
 	_apply_camera_pose()
@@ -817,24 +855,43 @@ func _capture_mouse() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
-func _show_tracer(from: Vector3, to: Vector3) -> void:
+func _show_shot_tracers(from: Vector3, to: Vector3) -> void:
+	if shot_bounced:
+		_place_tracer(_tracer, from, last_bounce_point, true)
+		_place_tracer(_tracer_bounce, last_bounce_point, to, false)
+		_tracer_left = RICOCHET_TRACER_SECONDS
+	else:
+		_place_tracer(_tracer, from, to, true)
+		if _tracer_bounce != null:
+			_tracer_bounce.visible = false
+		_tracer_left = TRACER_SECONDS
+
+
+func _place_tracer(tracer: MeshInstance3D, from: Vector3, to: Vector3, lead_in: bool) -> void:
+	if tracer == null:
+		return
 	var delta := to - from
 	var full := delta.length()
-	# Start ahead of the camera so the segment stays a thin line instead of filling the view.
-	if full < 1.0:
+	if full < 0.05:
+		tracer.visible = false
 		return
-	var start := from + delta * (0.9 / full)
+	var start := from
+	# The camera leg starts ahead of the eye so the segment stays a thin line.
+	if lead_in and full > 1.0:
+		start = from + delta * (0.9 / full)
 	var span := to - start
 	var length := span.length()
-	_tracer.visible = true
-	_tracer.global_position = start + span * 0.5
+	if length < 0.02:
+		tracer.visible = false
+		return
+	tracer.visible = true
+	tracer.global_position = start + span * 0.5
 	var dir := span / length
 	if absf(dir.dot(Vector3.UP)) > 0.98:
-		_tracer.look_at(to, Vector3.RIGHT)
+		tracer.look_at(to, Vector3.RIGHT)
 	else:
-		_tracer.look_at(to, Vector3.UP)
-	_tracer.scale = Vector3(1.0, 1.0, length)
-	_tracer_left = TRACER_SECONDS
+		tracer.look_at(to, Vector3.UP)
+	tracer.scale = Vector3(1.0, 1.0, length)
 
 
 func _update_tracer(delta: float) -> void:
@@ -843,22 +900,31 @@ func _update_tracer(delta: float) -> void:
 	_tracer_left -= delta
 	if _tracer_left <= 0.0:
 		_tracer.visible = false
+		if _tracer_bounce != null:
+			_tracer_bounce.visible = false
+
+
+func _make_tracer(tracer_name: String, color: Color) -> MeshInstance3D:
+	var tracer := MeshInstance3D.new()
+	tracer.name = tracer_name
+	tracer.top_level = true
+	tracer.visible = false
+	tracer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var box := BoxMesh.new()
+	box.size = Vector3(0.025, 0.025, 1.0)
+	tracer.mesh = box
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = color
+	tracer.material_override = mat
+	return tracer
 
 
 func _build_tracer() -> void:
-	_tracer = MeshInstance3D.new()
-	_tracer.name = "Tracer"
-	_tracer.top_level = true
-	_tracer.visible = false
-	_tracer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var box := BoxMesh.new()
-	box.size = Vector3(0.025, 0.025, 1.0)
-	_tracer.mesh = box
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color("#FDE68A")
-	_tracer.material_override = mat
+	_tracer = _make_tracer("Tracer", Color("#FDE68A"))
 	add_child(_tracer)
+	_tracer_bounce = _make_tracer("TracerBounce", Color("#22D3EE"))
+	add_child(_tracer_bounce)
 
 
 func _build_rifle() -> void:
