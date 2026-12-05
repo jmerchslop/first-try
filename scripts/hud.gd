@@ -43,6 +43,7 @@ var _tape_math: Label
 var _tape_chain_font_size := 28
 var _pulse_phase := 0.0
 var _tape_pulsing := false
+var _tap_flash: Control
 
 
 func _ready() -> void:
@@ -53,12 +54,34 @@ func _ready() -> void:
 	_build_tape()
 	_build_scope()
 	_build_pause()
+	_build_tap_flash()
 	_sync_sliders_from_settings()
 	if _player != null and not _player.clip_changed.is_connected(_refresh_banner):
 		_player.clip_changed.connect(_refresh_banner)
 		_player.clip_changed.connect(_refresh_tape)
 	_refresh_banner()
 	_refresh_tape()
+
+
+func _menu_tap_allowed() -> bool:
+	if _player == null or get_tree().paused:
+		return false
+	var clip := _player.get_clip()
+	return clip.state == ClipState.State.AIRBORNE and not clip.round_over
+
+
+func _sync_tap_flash() -> void:
+	if _tap_flash == null or _player == null:
+		return
+	_tap_flash.visible = _player.pause_flash_active()
+
+
+func tap_flash_visible() -> bool:
+	return _tap_flash != null and _tap_flash.visible
+
+
+func settings_visible() -> bool:
+	return _pause != null and _pause.visible
 
 
 func set_paused(should_pause: bool) -> void:
@@ -75,7 +98,18 @@ func set_paused(should_pause: bool) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and (event as InputEventKey).echo:
 		return
-	if event.is_action_pressed("pause") or event.is_action_pressed("ui_cancel"):
+	if event.is_action_pressed("pause"):
+		if _menu_tap_allowed():
+			if _player.pause_flash_active():
+				_player.close_pause_flash()
+			else:
+				_player.menu_tap_pressed()
+			_sync_tap_flash()
+		else:
+			set_paused(not get_tree().paused)
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("ui_cancel"):
 		set_paused(not get_tree().paused)
 		get_viewport().set_input_as_handled()
 
@@ -94,6 +128,7 @@ func _process(delta: float) -> void:
 	_scope.visible = _player.is_ads() and not get_tree().paused
 	_refresh_banner()
 	_refresh_tape()
+	_sync_tap_flash()
 	if not get_tree().paused:
 		_pulse_phase += delta
 	_apply_tape_pulse()
@@ -385,6 +420,28 @@ func _layout_scope_marks(gap: float, arm: float, thick: float) -> void:
 		_scope.add_child(vertical)
 
 
+func _build_tap_flash() -> void:
+	_tap_flash = Control.new()
+	_tap_flash.name = "PauseFlash"
+	_tap_flash.visible = false
+	_tap_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fill(_tap_flash)
+	add_child(_tap_flash)
+	var dim := ColorRect.new()
+	dim.color = Color(0.02, 0.04, 0.07, 0.55)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fill(dim)
+	_tap_flash.add_child(dim)
+	var center := CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fill(center)
+	_tap_flash.add_child(center)
+	var title := _label(72)
+	title.text = "PAUSED"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	center.add_child(title)
+
+
 func _build_pause() -> void:
 	_pause = Control.new()
 	_pause.name = "Pause"
@@ -438,7 +495,7 @@ func _build_pause() -> void:
 	column.add_child(_fov_slider)
 
 	var keys := _label(18)
-	keys.text = "WASD move    Mouse look    Space jump\nLMB fire    RMB hold ADS    Q swap    F inspect\n1 2 3 4 teleport    R reset drop    Esc settings"
+	keys.text = "WASD move    Mouse look    Space jump\nLMB fire    RMB hold ADS    Q swap    F inspect\n1 2 3 4 teleport    R reset drop    Esc settings\nIn the air, Esc or Start is a menu tap"
 	keys.add_theme_color_override("font_color", Color("#CBD5E1"))
 	column.add_child(keys)
 

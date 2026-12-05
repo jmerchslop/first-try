@@ -22,6 +22,9 @@ const YY_WINDOW_S := 0.25
 const LABEL_YY := "Y-Y"
 const INSPECT_BASE := 300
 const LABEL_INSPECT := "INSPECT"
+const PAUSE_SHOT_BASE := 500
+const LABEL_PAUSE_SHOT := "PAUSE SHOT"
+const PAUSE_SHOT_WINDOW_S := 0.35
 const AIM_YAW_DPS := 90.0
 const AIM_TIER_INSTANT_S := 0.05
 const AIM_TIER_CLEAN_S := 0.20
@@ -168,6 +171,13 @@ func register_inspect() -> bool:
 	return true
 
 
+func register_pause_shot() -> bool:
+	if not _airborne or _settled:
+		return false
+	_chain.append(LABEL_PAUSE_SHOT)
+	return true
+
+
 func chain_text() -> String:
 	var parts := PackedStringArray()
 	parts.append_array(_chain)
@@ -309,6 +319,8 @@ func _category(label: String) -> String:
 		return "yy"
 	if label == LABEL_INSPECT:
 		return "inspect"
+	if label == LABEL_PAUSE_SHOT:
+		return "pause"
 	if _is_spin(label):
 		return "spin"
 	return "scope"
@@ -344,6 +356,8 @@ func _base_for(id: String) -> int:
 			return YY_BASE
 		LABEL_INSPECT:
 			return INSPECT_BASE
+		LABEL_PAUSE_SHOT:
+			return PAUSE_SHOT_BASE
 		LABEL_NO_SCOPE:
 			return NO_SCOPE_BASE
 		LABEL_QUICKSCOPE:

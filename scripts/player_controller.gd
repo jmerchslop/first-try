@@ -36,6 +36,7 @@ const INSPECT_ANIM_S := 0.60
 const INSPECT_FIRE_LOCK_S := 0.25
 const INSPECT_POS := Vector3(-0.16, 0.11, -0.04)
 const INSPECT_ROT_DEG := Vector3(-6.0, 34.0, -14.0)
+const PAUSE_TAP_FLASH_S := 0.15
 
 signal clip_changed
 
@@ -65,6 +66,9 @@ var _swap_clock_s: float = 0.0
 var _swap_left_s: float = 0.0
 var _swap_first_tap_s: float = -1.0
 var _inspect_left_s: float = 0.0
+var _pause_tap_clock: float = -1.0
+var _pause_flash_start: float = -1.0
+var _pause_flash_closed: bool = true
 var _had_aim_trick: bool = false
 var _fast_yaw: bool = false
 var _last_trick_clock: float = 0.0
@@ -355,6 +359,7 @@ func teleport_to_drop(index: int) -> void:
 	_swap_left_s = 0.0
 	_swap_first_tap_s = -1.0
 	_inspect_left_s = 0.0
+	clear_pause_tap()
 	_apply_swap_pose()
 	_tracer_left = 0.0
 	_tracer.visible = false
@@ -402,6 +407,7 @@ func fire_sniper() -> bool:
 		return false
 	_hold_drain()
 	_cancel_inspect()
+	close_pause_flash()
 	var origin := _camera.global_position
 	var forward := -_camera.global_transform.basis.z
 	var direction := shot_direction(forward)
@@ -446,6 +452,9 @@ func fire_sniper() -> bool:
 	last_shot_end = tracer_end
 	var shot_airborne := _clip.state == ClipState.State.AIRBORNE
 	if kills >= 1 and _clip.register_kill_shot(kills):
+		if _pause_shot_window_open(shot_airborne):
+			_tricks.set_airborne(true)
+			_tricks.register_pause_shot()
 		_tricks.commit_aim_settle(_aim_bonus_for(shot_airborne))
 		_tricks.settle_kill(_clip.kills, _ads, _ads_hold_s)
 		confirmed_hits_serial += 1
@@ -519,6 +528,7 @@ func _physics_process(delta: float) -> void:
 	if _clip.state == ClipState.State.LANDED and not _clip.round_over:
 		_tricks.clear()
 		_clear_aim_settle()
+		clear_pause_tap()
 	_update_tracer(delta)
 
 
@@ -620,6 +630,7 @@ func _take_drain_snap() -> void:
 
 
 ## Trick inputs are fast airborne yaw, a scored Switchback, a scored Y-Y, or a scored inspect.
+## A pause tap is not a trick input: it does not reset idle, drain, or aim-settle.
 func _commit_trick() -> void:
 	if _snap_draining:
 		_frozen_base_lost = _snap_loss
@@ -683,6 +694,44 @@ func _live_mult_steps() -> int:
 	var drain_t := maxf(0.0, idle_air_timer() - TrickTracker.DEAD_AIR_GRACE_S)
 	var added := int(floor((drain_t + 0.0001) / TrickTracker.DRAIN_HALVE_S))
 	return _frozen_mult_steps + added
+
+
+func menu_tap_pressed() -> void:
+	_pause_tap_clock = _swap_clock_s
+	_pause_flash_start = _swap_clock_s
+	_pause_flash_closed = false
+
+
+func close_pause_flash() -> void:
+	_pause_flash_closed = true
+
+
+func clear_pause_tap() -> void:
+	_pause_tap_clock = -1.0
+	_pause_flash_start = -1.0
+	_pause_flash_closed = true
+
+
+func pause_tap_armed() -> bool:
+	return _pause_tap_clock >= 0.0
+
+
+func pause_tap_age() -> float:
+	if _pause_tap_clock < 0.0:
+		return -1.0
+	return _swap_clock_s - _pause_tap_clock
+
+
+func pause_flash_active() -> bool:
+	if _pause_flash_closed or _pause_flash_start < 0.0:
+		return false
+	return (_swap_clock_s - _pause_flash_start) + 0.0001 < PAUSE_TAP_FLASH_S
+
+
+func _pause_shot_window_open(shot_airborne: bool) -> bool:
+	if not shot_airborne or _pause_tap_clock < 0.0:
+		return false
+	return pause_tap_age() <= TrickTracker.PAUSE_SHOT_WINDOW_S + 0.0001
 
 
 func _aim_bonus_for(shot_airborne: bool) -> float:
