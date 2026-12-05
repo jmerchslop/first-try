@@ -12,6 +12,7 @@ const SPREAD := 0.0
 const FIRE_RANGE_M := 200.0
 const FIRE_INTERVAL_S := 0.70
 const PIERCE_MAX_TARGETS := 4
+const WALLBANG_MAX_LAYERS := 1
 const COLLATERAL_MIN := 2
 const TRACER_SECONDS := 0.10
 const VIEW_KICK_DEG := 2.0
@@ -44,6 +45,7 @@ var confirmed_hits_serial: int = 0
 var last_collider_name: String = ""
 var last_shot_kill_names: PackedStringArray = PackedStringArray()
 var last_shot_end: Vector3 = Vector3.ZERO
+var shot_passed_wallbang: bool = false
 
 var _clip := ClipState.new()
 var _camera_pivot: Node3D
@@ -393,6 +395,7 @@ func aim_pitch_degrees(degrees: float) -> void:
 
 
 func fire_sniper() -> bool:
+	shot_passed_wallbang = false
 	if not _booted or _camera == null:
 		return false
 	if get_tree() != null and get_tree().paused:
@@ -420,6 +423,7 @@ func fire_sniper() -> bool:
 	var tracer_end := end
 	var first_name := ""
 	var saw_first := false
+	var wallbang_layers := 0
 	while kills < PIERCE_MAX_TARGETS:
 		var query := PhysicsRayQueryParameters3D.create(origin, end)
 		query.collision_mask = WORLD_MASK
@@ -446,6 +450,11 @@ func fire_sniper() -> bool:
 				kills += 1
 				kill_names.append(dummy.name)
 			continue
+		if collider is CollisionObject3D and (collider as Node).is_in_group("wallbangable") and wallbang_layers < WALLBANG_MAX_LAYERS:
+			wallbang_layers += 1
+			shot_passed_wallbang = true
+			exclude.append((collider as CollisionObject3D).get_rid())
+			continue
 		break
 	last_collider_name = first_name
 	last_shot_kill_names = kill_names
@@ -455,6 +464,8 @@ func fire_sniper() -> bool:
 		if _pause_shot_window_open(shot_airborne):
 			_tricks.set_airborne(true)
 			_tricks.register_pause_shot()
+		if shot_passed_wallbang:
+			_tricks.register_wallbang()
 		_tricks.commit_aim_settle(_aim_bonus_for(shot_airborne))
 		_tricks.settle_kill(_clip.kills, _ads, _ads_hold_s)
 		confirmed_hits_serial += 1
