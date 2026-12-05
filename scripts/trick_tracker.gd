@@ -34,6 +34,10 @@ const LABEL_LADDER_STALL := "LADDER STALL"
 const LADDER_LURCH_BASE := 500
 const LABEL_LADDER_LURCH := "LADDER LURCH"
 const FLIP_BASE := 800
+const FLIP_TWIST_180_MIN_DEG := 150.0
+const FLIP_TWIST_360_MIN_DEG := 330.0
+const FLIP_TWIST_180_BONUS := 300
+const FLIP_TWIST_360_BONUS := 600
 const LABEL_FRONTFLIP := "FRONTFLIP"
 const LABEL_BACKFLIP := "BACKFLIP"
 const AIM_YAW_DPS := 90.0
@@ -203,10 +207,10 @@ func register_bounce() -> bool:
 	return true
 
 
-func register_flip(front: bool) -> bool:
+func register_flip(front: bool, twist_deg: float = 0.0) -> bool:
 	if not _airborne or _settled:
 		return false
-	_chain.append(LABEL_FRONTFLIP if front else LABEL_BACKFLIP)
+	_chain.append(_flip_label(front, twist_deg))
 	return true
 
 
@@ -366,7 +370,17 @@ func _entry_base(index: int) -> int:
 
 
 func _is_flip(label: String) -> bool:
-	return label == LABEL_FRONTFLIP or label == LABEL_BACKFLIP
+	return label.begins_with(LABEL_FRONTFLIP) or label.begins_with(LABEL_BACKFLIP)
+
+
+func _flip_label(front: bool, twist_deg: float) -> String:
+	var stem := LABEL_FRONTFLIP if front else LABEL_BACKFLIP
+	var amount := absf(twist_deg)
+	if amount >= FLIP_TWIST_360_MIN_DEG:
+		return "%s 360" % stem
+	if amount >= FLIP_TWIST_180_MIN_DEG:
+		return "%s 180" % stem
+	return stem
 
 
 func _is_spin(label: String) -> bool:
@@ -412,6 +426,12 @@ func _format_aim_bonus(bonus: float) -> String:
 
 
 func _base_for(id: String) -> int:
+	if _is_flip(id):
+		if id.ends_with(" 360"):
+			return FLIP_BASE + FLIP_TWIST_360_BONUS
+		if id.ends_with(" 180"):
+			return FLIP_BASE + FLIP_TWIST_180_BONUS
+		return FLIP_BASE
 	match id:
 		LABEL_360:
 			return SPIN_360_BASE
@@ -435,8 +455,6 @@ func _base_for(id: String) -> int:
 			return LADDER_STALL_BASE
 		LABEL_LADDER_LURCH:
 			return LADDER_LURCH_BASE
-		LABEL_FRONTFLIP, LABEL_BACKFLIP:
-			return FLIP_BASE
 		LABEL_NO_SCOPE:
 			return NO_SCOPE_BASE
 		LABEL_QUICKSCOPE:

@@ -99,6 +99,7 @@ var _used_ladders: Array[String] = []
 var _flip_front: bool = true
 var _flip_left: float = 0.0
 var _flip_offset: float = 0.0
+var _flip_twist_deg: float = 0.0
 var _flip_recover_left: float = 0.0
 var _pause_tap_clock: float = -1.0
 var _pause_flash_start: float = -1.0
@@ -659,6 +660,10 @@ func flip_offset_degrees() -> float:
 	return rad_to_deg(_flip_offset)
 
 
+func flip_twist_degrees() -> float:
+	return _flip_twist_deg
+
+
 func flip_fire_locked() -> bool:
 	return is_flipping() or _flip_recover_left > 0.0
 
@@ -677,6 +682,7 @@ func flip_pressed(front: bool) -> bool:
 	_flip_front = front
 	_flip_left = FLIP_DURATION_S
 	_flip_offset = 0.0
+	_flip_twist_deg = 0.0
 	_apply_camera_pose()
 	return true
 
@@ -702,13 +708,15 @@ func _tick_flip(delta: float) -> void:
 
 func _finish_flip() -> void:
 	var front := _flip_front
+	var twist := _flip_twist_deg
 	_flip_left = 0.0
 	_flip_offset = 0.0
+	_flip_twist_deg = 0.0
 	_apply_camera_pose()
 	_flip_recover_left = FLIP_RECOVER_S
 	_tricks.set_airborne(true)
 	_take_drain_snap()
-	if _tricks.register_flip(front):
+	if _tricks.register_flip(front, twist):
 		_commit_trick()
 	clip_changed.emit()
 
@@ -716,6 +724,7 @@ func _finish_flip() -> void:
 func _clear_flip() -> void:
 	_flip_left = 0.0
 	_flip_offset = 0.0
+	_flip_twist_deg = 0.0
 	_flip_recover_left = 0.0
 	_apply_camera_pose()
 
@@ -888,6 +897,8 @@ func _track_yaw(frame_delta: float) -> void:
 		_fast_yaw = false
 		return
 	var degrees := rad_to_deg(delta)
+	if is_flipping():
+		_flip_twist_deg += degrees
 	_take_drain_snap()
 	_tricks.add_yaw_degrees(degrees)
 	var switched := _tricks.take_switchback_pulse()
