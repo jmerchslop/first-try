@@ -5,7 +5,6 @@ extends Control
 
 static var force_active_for_tests := false
 
-const AUTO_OPEN_AFTER_CLIP_S := 1.5
 const MAP_HEIGHT_PX := 720
 const MAP_MAX_WIDTH_PX := 1040
 const CAMERA_HEIGHT_M := 150.0
@@ -19,8 +18,6 @@ var _open := false
 var _built := false
 var _highlight := 1
 var _last_chosen := 0
-var _auto_s := 0.0
-var _opened_this_clip := false
 var _map_size := Vector2(MAP_HEIGHT_PX, MAP_HEIGHT_PX)
 var _centers: Array[Vector2] = []
 
@@ -96,8 +93,6 @@ func choose(index: int) -> void:
 	_last_chosen = index
 	_highlight = index
 	_close_view()
-	_auto_s = 0.0
-	_opened_this_clip = false
 	get_tree().paused = false
 	_player.teleport_to_drop(index)
 	_capture_mouse()
@@ -117,24 +112,6 @@ func _activate() -> void:
 	var parent := _player.get_parent()
 	_active = force_active_for_tests or (parent != null and parent == get_tree().current_scene)
 	if _active:
-		open_picker()
-
-
-func _physics_process(delta: float) -> void:
-	if not _active or _open or _player == null or get_tree().paused:
-		return
-	var clip := _player.get_clip()
-	if clip.state == ClipState.State.READY:
-		_auto_s = 0.0
-		_opened_this_clip = false
-		return
-	if _opened_this_clip:
-		return
-	if clip.state != ClipState.State.LANDED and not clip.round_over:
-		return
-	_auto_s += delta
-	if _auto_s + 0.0001 >= AUTO_OPEN_AFTER_CLIP_S:
-		_opened_this_clip = true
 		open_picker()
 
 

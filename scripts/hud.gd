@@ -22,6 +22,7 @@ var _cross_h: ColorRect
 var _cross_v: ColorRect
 var _scope: Control
 var _pause: Control
+var _spawn_map_button: Button
 var _sens_slider: HSlider
 var _ads_slider: HSlider
 var _fov_slider: HSlider
@@ -89,11 +90,33 @@ func settings_visible() -> bool:
 	return _pause != null and _pause.visible
 
 
+func _spawn_map_blocked() -> bool:
+	if _player == null:
+		return true
+	var clip := _player.get_clip()
+	return clip.state == ClipState.State.AIRBORNE and not clip.round_over
+
+
+func _sync_spawn_map_button() -> void:
+	if _spawn_map_button == null:
+		return
+	_spawn_map_button.disabled = _spawn_map_blocked()
+
+
+func _open_spawn_map() -> void:
+	if _spawn_map_blocked():
+		return
+	set_paused(false)
+	if _picker != null:
+		_picker.open_picker()
+
+
 func set_paused(should_pause: bool) -> void:
 	if should_pause and _player != null:
 		_player.set_ads_held(false)
 	_pause.visible = should_pause
 	get_tree().paused = should_pause
+	_sync_spawn_map_button()
 	if should_pause:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	elif DisplayServer.get_name() != "headless":
@@ -139,6 +162,7 @@ func _process(delta: float) -> void:
 	_refresh_banner()
 	_refresh_tape()
 	_sync_tap_flash()
+	_sync_spawn_map_button()
 	if not get_tree().paused:
 		_pulse_phase += delta
 	_apply_tape_pulse()
@@ -532,10 +556,14 @@ func _build_pause() -> void:
 	column.add_child(buttons)
 	var resume := _button("RESUME")
 	resume.pressed.connect(func() -> void: set_paused(false))
+	_spawn_map_button = _button("SPAWN MAP")
+	_spawn_map_button.pressed.connect(_open_spawn_map)
 	var quit := _button("QUIT")
 	quit.pressed.connect(func() -> void: get_tree().quit())
 	buttons.add_child(resume)
+	buttons.add_child(_spawn_map_button)
 	buttons.add_child(quit)
+	_sync_spawn_map_button()
 
 	_sens_slider.value_changed.connect(_on_sens_changed)
 	_ads_slider.value_changed.connect(_on_ads_changed)
