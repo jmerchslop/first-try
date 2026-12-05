@@ -1,7 +1,7 @@
 class_name TrickTracker
 extends RefCounted
 
-## Spins, switchbacks, and the killing shot's scope tier. Likes are paid once, on the kill.
+## Spins, switchbacks, Y-Y, inspect, and the killing shot's scope tier. Likes are paid once, on the kill.
 
 const SPIN_360_BASE := 300
 const SPIN_720_BASE := 700
@@ -20,6 +20,8 @@ const LABEL_SWITCHBACK := "SWITCHBACK"
 const YY_BASE := 250
 const YY_WINDOW_S := 0.25
 const LABEL_YY := "Y-Y"
+const INSPECT_BASE := 300
+const LABEL_INSPECT := "INSPECT"
 const AIM_YAW_DPS := 90.0
 const AIM_TIER_INSTANT_S := 0.05
 const AIM_TIER_CLEAN_S := 0.20
@@ -156,6 +158,13 @@ func register_yy() -> bool:
 	if not _airborne or _settled:
 		return false
 	_chain.append(LABEL_YY)
+	return true
+
+
+func register_inspect() -> bool:
+	if not _airborne or _settled:
+		return false
+	_chain.append(LABEL_INSPECT)
 	return true
 
 
@@ -298,6 +307,8 @@ func _category(label: String) -> String:
 		return "switchback"
 	if label == LABEL_YY:
 		return "yy"
+	if label == LABEL_INSPECT:
+		return "inspect"
 	if _is_spin(label):
 		return "spin"
 	return "scope"
@@ -331,6 +342,8 @@ func _base_for(id: String) -> int:
 			return SWITCHBACK_BASE
 		LABEL_YY:
 			return YY_BASE
+		LABEL_INSPECT:
+			return INSPECT_BASE
 		LABEL_NO_SCOPE:
 			return NO_SCOPE_BASE
 		LABEL_QUICKSCOPE:

@@ -32,6 +32,10 @@ const MUZZLE_LOCAL := Vector3(0.0, 0.012, -1.135)
 const SWAP_ANIM_S := 0.30
 const SWAP_DIP_Y_M := 0.32
 const SWAP_DIP_PITCH_DEG := 28.0
+const INSPECT_ANIM_S := 0.60
+const INSPECT_FIRE_LOCK_S := 0.25
+const INSPECT_POS := Vector3(-0.16, 0.11, -0.04)
+const INSPECT_ROT_DEG := Vector3(-6.0, 34.0, -14.0)
 
 signal clip_changed
 
@@ -60,6 +64,7 @@ var _ads_hold_s: float = 0.0
 var _swap_clock_s: float = 0.0
 var _swap_left_s: float = 0.0
 var _swap_first_tap_s: float = -1.0
+var _inspect_left_s: float = 0.0
 var _had_aim_trick: bool = false
 var _fast_yaw: bool = false
 var _last_trick_clock: float = 0.0
@@ -140,6 +145,8 @@ func set_ads_held(held: bool) -> void:
 	if held != _ads:
 		_ads_hold_s = 0.0
 	_ads = held
+	if held:
+		_cancel_inspect()
 	_apply_fov()
 
 
@@ -155,8 +162,45 @@ func apply_yaw_degrees(delta_deg: float) -> void:
 	_seed_yaw()
 
 
+func inspect_pressed() -> void:
+	if get_tree() != null and get_tree().paused:
+		return
+	if _ads or _inspect_left_s > 0.0 or _swap_left_s > 0.0:
+		return
+	if _clip.round_over or _clip.state == ClipState.State.LANDED:
+		return
+	_inspect_left_s = INSPECT_ANIM_S
+	var airborne := _clip.state == ClipState.State.AIRBORNE
+	_tricks.set_airborne(airborne)
+	if airborne:
+		_take_drain_snap()
+		if _tricks.register_inspect():
+			_commit_trick()
+	_apply_swap_pose()
+
+
+func inspect_running() -> bool:
+	return _inspect_left_s > 0.0
+
+
+func inspect_dip() -> float:
+	if _inspect_left_s <= 0.0:
+		return 0.0
+	var progress := 1.0 - _inspect_left_s / INSPECT_ANIM_S
+	return sin(PI * progress)
+
+
+func inspect_fire_locked() -> bool:
+	if _inspect_left_s <= 0.0:
+		return false
+	var elapsed := INSPECT_ANIM_S - _inspect_left_s
+	return elapsed + 0.0001 < INSPECT_FIRE_LOCK_S
+
+
 func swap_pressed() -> void:
 	if get_tree() != null and get_tree().paused:
+		return
+	if _inspect_left_s > 0.0:
 		return
 	if _ads or _clip.state == ClipState.State.LANDED or _clip.round_over:
 		return
@@ -179,11 +223,13 @@ func swap_pressed() -> void:
 
 func tick_swap(delta: float) -> void:
 	var was_running := _swap_left_s > 0.0
+	var inspect_was := _inspect_left_s > 0.0
 	_swap_clock_s += delta
 	_swap_left_s = maxf(_swap_left_s - delta, 0.0)
 	if was_running and _swap_left_s <= 0.0:
 		_swap_first_tap_s = -1.0
-	if was_running:
+	_tick_inspect(delta)
+	if was_running or inspect_was:
 		_apply_swap_pose()
 	_sync_drain()
 
@@ -231,6 +277,10 @@ func drain_active() -> bool:
 func displayed_base() -> int:
 	_sync_drain()
 	return _tricks.displayed_base()
+
+
+func stored_base_sum() -> int:
+	return _tricks.base_sum()
 
 
 func displayed_unique() -> int:
@@ -304,6 +354,7 @@ func teleport_to_drop(index: int) -> void:
 	_ads_hold_s = 0.0
 	_swap_left_s = 0.0
 	_swap_first_tap_s = -1.0
+	_inspect_left_s = 0.0
 	_apply_swap_pose()
 	_tracer_left = 0.0
 	_tracer.visible = false
@@ -347,7 +398,10 @@ func fire_sniper() -> bool:
 		return false
 	if _swap_left_s > 0.0:
 		return false
+	if inspect_fire_locked():
+		return false
 	_hold_drain()
+	_cancel_inspect()
 	var origin := _camera.global_position
 	var forward := -_camera.global_transform.basis.z
 	var direction := shot_direction(forward)
@@ -434,6 +488,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		teleport_to_drop(_clip.active_drop)
 	elif event.is_action_pressed("swap_weapon"):
 		swap_pressed()
+	elif event.is_action_pressed("inspect_weapon"):
+		inspect_pressed()
 
 
 func _process(_delta: float) -> void:
@@ -495,6 +551,8 @@ func _refresh_ads() -> void:
 		return
 	_ads_hold_s = 0.0
 	_ads = held
+	if held:
+		_cancel_inspect()
 	_apply_fov()
 
 
@@ -561,6 +619,7 @@ func _take_drain_snap() -> void:
 	_snap_draining = _draining
 
 
+## Trick inputs are fast airborne yaw, a scored Switchback, a scored Y-Y, or a scored inspect.
 func _commit_trick() -> void:
 	if _snap_draining:
 		_frozen_base_lost = _snap_loss
@@ -635,12 +694,26 @@ func _seed_yaw() -> void:
 	_yaw_seeded = true
 
 
+func _tick_inspect(delta: float) -> void:
+	if _inspect_left_s <= 0.0:
+		return
+	_inspect_left_s = maxf(_inspect_left_s - delta, 0.0)
+
+
+func _cancel_inspect() -> void:
+	if _inspect_left_s <= 0.0:
+		return
+	_inspect_left_s = 0.0
+	_apply_swap_pose()
+
+
 func _apply_swap_pose() -> void:
 	if _rifle == null:
 		return
 	var dip := swap_dip()
-	_rifle.position = VIEWMODEL_POSITION + Vector3(0.0, -SWAP_DIP_Y_M * dip, 0.0)
-	_rifle.rotation_degrees = VIEWMODEL_ROTATION_DEG + Vector3(-SWAP_DIP_PITCH_DEG * dip, 0.0, 0.0)
+	var look := inspect_dip()
+	_rifle.position = VIEWMODEL_POSITION + Vector3(0.0, -SWAP_DIP_Y_M * dip, 0.0) + INSPECT_POS * look
+	_rifle.rotation_degrees = VIEWMODEL_ROTATION_DEG + Vector3(-SWAP_DIP_PITCH_DEG * dip, 0.0, 0.0) + INSPECT_ROT_DEG * look
 
 
 func _apply_fov() -> void:
