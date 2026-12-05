@@ -42,6 +42,14 @@ const PISTOL_HOLSTER_DROP_M := 0.40
 const SWAP_DIP_Y_M := 0.50
 const SWAP_DIP_PITCH_DEG := 32.0
 const SWAP_RIFLE_HIDE_DIP := 0.80
+const GADGET_RAISE_S := 0.25
+const GADGET_LOWER_S := 0.20
+const GADGET_HOLD_MAX_S := 2.0
+const GADGET_POSITION := Vector3(0.14, -0.12, -0.42)
+const GADGET_ROTATION_DEG := Vector3(14.0, 12.0, -10.0)
+const GADGET_HOLSTER_DROP_M := 0.40
+const GADGET_VIEWMODEL_PATH := "res://assets/models/gadgets/throwing_knife_viewmodel.glb"
+const GADGET_ROOT_NODE := "KnifeViewmodel"
 const INSPECT_ANIM_S := 0.60
 const INSPECT_FIRE_LOCK_S := 0.25
 const INSPECT_POS := Vector3(-0.16, 0.11, -0.04)
@@ -85,6 +93,11 @@ var _ads: bool = false
 var _booted: bool = false
 var _rifle: Node3D
 var _pistol: Node3D
+var _gadget: Node3D
+var _gadget_state := "NONE"
+var _gadget_dip_now := 0.0
+var _gadget_raise_left := 0.0
+var _gadget_hold_s := 0.0
 var _tricks := TrickTracker.new()
 var _last_yaw: float = 0.0
 var _yaw_seeded: bool = false
@@ -141,6 +154,7 @@ func _ready() -> void:
 	_gravity = float(ProjectSettings.get_setting("physics/3d/default_gravity"))
 	_build_rifle()
 	_build_pistol()
+	_build_gadget()
 	_build_tracer()
 	FirstTrySettings.live.settings_changed.connect(_on_settings_changed)
 	_on_settings_changed()
@@ -207,6 +221,7 @@ func set_ads_held(held: bool) -> void:
 	_ads = held
 	if held:
 		_cancel_inspect()
+		_clear_gadget()
 	_apply_fov()
 
 
@@ -224,6 +239,8 @@ func apply_yaw_degrees(delta_deg: float) -> void:
 
 func inspect_pressed() -> void:
 	if get_tree() != null and get_tree().paused:
+		return
+	if gadget_out():
 		return
 	if _ads or _inspect_left_s > 0.0 or _swap_left_s > 0.0:
 		return
@@ -250,6 +267,82 @@ func inspect_dip() -> float:
 	return sin(PI * progress)
 
 
+func gadget_out() -> bool:
+	return _gadget_state != "NONE"
+
+
+func gadget_state() -> String:
+	return _gadget_state
+
+
+func gadget_dip() -> float:
+	return _gadget_dip_now
+
+
+func gadget_node() -> Node3D:
+	return _gadget
+
+
+func gadget_pressed() -> void:
+	if not _booted or (get_tree() != null and get_tree().paused):
+		return
+	if _ads or inspect_running() or _swap_left_s > 0.0 or is_flipping():
+		return
+	if _clip.state == ClipState.State.LANDED or _clip.round_over:
+		return
+	# A lower already in progress is left alone, so a second G cannot reverse it.
+	if _gadget_state == "LOWERING":
+		return
+	if _gadget_state == "NONE":
+		_gadget_state = "RAISING"
+		_gadget_raise_left = GADGET_RAISE_S
+		_gadget_dip_now = 0.0
+		_gadget_hold_s = 0.0
+		var airborne := _clip.state == ClipState.State.AIRBORNE
+		_tricks.set_airborne(airborne)
+		if airborne:
+			_take_drain_snap()
+			# Once per clip. A later pull-out still shows the knife and pays nothing.
+			if _tricks.register_gadget_swap():
+				_commit_trick()
+				clip_changed.emit()
+	else:
+		_gadget_state = "LOWERING"
+	_apply_swap_pose()
+
+
+func _tick_gadget(delta: float) -> void:
+	if _gadget_state == "RAISING":
+		_gadget_raise_left = maxf(_gadget_raise_left - delta, 0.0)
+		var progress := 1.0 - _gadget_raise_left / GADGET_RAISE_S
+		_gadget_dip_now = smoothstep(0.0, 1.0, progress)
+		if _gadget_raise_left <= 0.0:
+			_gadget_state = "READY"
+			_gadget_dip_now = 1.0
+			_gadget_hold_s = 0.0
+	elif _gadget_state == "READY":
+		_gadget_hold_s += delta
+		if _gadget_hold_s + 0.0001 >= GADGET_HOLD_MAX_S:
+			_gadget_state = "LOWERING"
+	elif _gadget_state == "LOWERING":
+		# Full travel takes 0.20 s, so a knife that is only halfway up finishes sooner.
+		_gadget_dip_now = maxf(_gadget_dip_now - delta / GADGET_LOWER_S, 0.0)
+		if _gadget_dip_now <= 0.0:
+			_gadget_state = "NONE"
+			_gadget_hold_s = 0.0
+			_gadget_raise_left = 0.0
+
+
+func _clear_gadget() -> void:
+	if _gadget_state == "NONE" and _gadget_dip_now <= 0.0:
+		return
+	_gadget_state = "NONE"
+	_gadget_dip_now = 0.0
+	_gadget_raise_left = 0.0
+	_gadget_hold_s = 0.0
+	_apply_swap_pose()
+
+
 func inspect_fire_locked() -> bool:
 	if _inspect_left_s <= 0.0:
 		return false
@@ -259,6 +352,8 @@ func inspect_fire_locked() -> bool:
 
 func swap_pressed() -> void:
 	if get_tree() != null and get_tree().paused:
+		return
+	if gadget_out():
 		return
 	if _inspect_left_s > 0.0:
 		return
@@ -289,7 +384,9 @@ func tick_swap(delta: float) -> void:
 	if was_running and _swap_left_s <= 0.0:
 		_swap_first_tap_s = -1.0
 	_tick_inspect(delta)
-	if was_running or inspect_was:
+	var gadget_was := gadget_out()
+	_tick_gadget(delta)
+	if was_running or inspect_was or gadget_was or gadget_out():
 		_apply_swap_pose()
 	_sync_drain()
 
@@ -408,6 +505,7 @@ func teleport_to_drop(index: int) -> void:
 	_used_ladders.clear()
 	ladder_release_reason = ""
 	_clear_flip()
+	_clear_gadget()
 	velocity = Vector3.ZERO
 	global_transform = spawn.global_transform
 	global_position = spawn.global_position + Vector3(0.0, 0.02, 0.0)
@@ -472,7 +570,7 @@ func fire_sniper() -> bool:
 		return false
 	if inspect_fire_locked():
 		return false
-	if flip_fire_locked():
+	if flip_fire_locked() or gadget_out():
 		return false
 	_hold_drain()
 	_cancel_inspect()
@@ -596,6 +694,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _is_flip_press(event, KEY_C, JOY_BUTTON_DPAD_DOWN):
 		flip_pressed(false)
 		return
+	if _is_flip_press(event, KEY_G, JOY_BUTTON_X):
+		gadget_pressed()
+		return
 	if DEV_DROP_KEYS and event.is_action_pressed("drop_1"):
 		teleport_to_drop(1)
 	elif DEV_DROP_KEYS and event.is_action_pressed("drop_2"):
@@ -646,6 +747,8 @@ func _physics_process(delta: float) -> void:
 		_tricks.clear()
 		_clear_aim_settle()
 		clear_pause_tap()
+	if _clip.state == ClipState.State.LANDED or _clip.round_over:
+		_clear_gadget()
 	_update_tracer(delta)
 
 
@@ -1081,15 +1184,20 @@ func _cancel_inspect() -> void:
 	_apply_swap_pose()
 
 
+func _weapon_dip() -> float:
+	return maxf(swap_dip(), gadget_dip())
+
+
 func _apply_swap_pose() -> void:
 	if _rifle == null:
 		return
-	var dip := swap_dip()
+	var dip := _weapon_dip()
 	var look := inspect_dip()
 	_rifle.position = VIEWMODEL_POSITION + Vector3(0.0, -SWAP_DIP_Y_M * dip, 0.0) + INSPECT_POS * look
 	_rifle.rotation_degrees = VIEWMODEL_ROTATION_DEG + Vector3(-SWAP_DIP_PITCH_DEG * dip, 0.0, 0.0) + INSPECT_ROT_DEG * look
 	_apply_rifle_visibility()
-	_apply_pistol_pose(dip)
+	_apply_pistol_pose(swap_dip())
+	_apply_gadget_pose()
 
 
 func _apply_fov() -> void:
@@ -1102,6 +1210,7 @@ func _apply_fov() -> void:
 		_camera.fov = base
 	_apply_rifle_visibility()
 	_apply_pistol_pose(swap_dip())
+	_apply_gadget_pose()
 
 
 func _apply_camera_pose() -> void:
@@ -1249,10 +1358,73 @@ func _build_pistol() -> void:
 	_apply_pistol_pose(0.0)
 
 
+func _build_gadget() -> void:
+	var gadget := Node3D.new()
+	gadget.name = "Gadget"
+	gadget.visible = false
+	_camera.add_child(gadget)
+	var knife := gadget_viewmodel_from(GADGET_VIEWMODEL_PATH)
+	gadget.add_child(knife)
+	_prepare_viewmodel_meshes(knife)
+	_gadget = gadget
+	_apply_gadget_pose()
+
+
+func _apply_gadget_pose() -> void:
+	if _gadget == null:
+		return
+	var dip := gadget_dip()
+	_gadget.position = GADGET_POSITION + Vector3(0.0, -GADGET_HOLSTER_DROP_M * (1.0 - dip), 0.0)
+	_gadget.rotation_degrees = GADGET_ROTATION_DEG
+	_gadget.visible = dip > 0.0 and not _ads and not inspect_running()
+
+
+static func gadget_viewmodel_from(path: String) -> Node3D:
+	if path != "" and ResourceLoader.exists(path):
+		var packed := load(path) as PackedScene
+		if packed != null:
+			var imported := packed.instantiate()
+			var viewmodel := imported.get_node_or_null(GADGET_ROOT_NODE) as Node3D
+			if viewmodel != null:
+				viewmodel.owner = null
+				var parent := viewmodel.get_parent()
+				if parent != null:
+					parent.remove_child(viewmodel)
+				viewmodel.position = Vector3.ZERO
+				viewmodel.rotation = Vector3.ZERO
+				viewmodel.scale = Vector3.ONE
+				imported.free()
+				return viewmodel
+			imported.free()
+	return _greybox_knife()
+
+
+static func _greybox_knife() -> Node3D:
+	var knife := Node3D.new()
+	knife.name = GADGET_ROOT_NODE
+	knife.add_child(_knife_box("Knife_Handle", Vector3(0.018, 0.018, 0.085), "#1A1C1E", Vector3(0.0, 0.0, 0.0)))
+	knife.add_child(_knife_box("Knife_Guard", Vector3(0.032, 0.008, 0.006), "#2E343B", Vector3(0.0, 0.0, -0.0455)))
+	knife.add_child(_knife_box("Knife_Blade", Vector3(0.032, 0.006, 0.140), "#8A94A0", Vector3(0.0, 0.0, -0.1135)))
+	return knife
+
+
+static func _knife_box(box_name: String, box_size: Vector3, color_html: String, at: Vector3) -> MeshInstance3D:
+	var mesh_instance := MeshInstance3D.new()
+	mesh_instance.name = box_name
+	mesh_instance.position = at
+	var box := BoxMesh.new()
+	box.size = box_size
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(color_html)
+	box.material = mat
+	mesh_instance.mesh = box
+	return mesh_instance
+
+
 func _apply_rifle_visibility() -> void:
 	if _rifle == null:
 		return
-	_rifle.visible = not _ads and swap_dip() < SWAP_RIFLE_HIDE_DIP
+	_rifle.visible = not _ads and _weapon_dip() < SWAP_RIFLE_HIDE_DIP
 
 
 func _apply_pistol_pose(dip: float) -> void:

@@ -22,6 +22,8 @@ const YY_WINDOW_S := 0.25
 const LABEL_YY := "Y-Y"
 const INSPECT_BASE := 300
 const LABEL_INSPECT := "INSPECT"
+const GADGET_SWAP_BASE := 300
+const LABEL_GADGET_SWAP := "GADGET SWAP"
 const PAUSE_BASE := 300
 const PAUSE_SHOT_BASE := 500
 const LABEL_PAUSE := "PAUSE"
@@ -185,6 +187,16 @@ func register_inspect() -> bool:
 	if not _airborne or _settled:
 		return false
 	_chain.append(LABEL_INSPECT)
+	return true
+
+
+func register_gadget_swap() -> bool:
+	if not _airborne or _settled:
+		return false
+	for label in _chain:
+		if label == LABEL_GADGET_SWAP:
+			return false
+	_chain.append(LABEL_GADGET_SWAP)
 	return true
 
 
@@ -416,6 +428,8 @@ func _category(label: String) -> String:
 		return "yy"
 	if label == LABEL_INSPECT:
 		return "inspect"
+	if label == LABEL_GADGET_SWAP:
+		return "gadget"
 	if label == LABEL_PAUSE or label == LABEL_PAUSE_SHOT:
 		return "pause"
 	if label == LABEL_WALLBANG:
@@ -467,6 +481,8 @@ func _base_for(id: String) -> int:
 			return YY_BASE
 		LABEL_INSPECT:
 			return INSPECT_BASE
+		LABEL_GADGET_SWAP:
+			return GADGET_SWAP_BASE
 		LABEL_PAUSE:
 			return PAUSE_BASE
 		LABEL_PAUSE_SHOT:
