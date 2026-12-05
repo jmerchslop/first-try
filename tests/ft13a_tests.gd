@@ -101,13 +101,18 @@ func _test_tab_and_auto() -> void:
 		guard += 1
 	_expect(not _picker.is_open(), "FT13A the picker is not open on the landing frame")
 	var frames := 0
-	while not _picker.is_open() and frames < 120:
+	var stayed_closed := true
+	while frames < 120:
+		if _picker.is_open():
+			stayed_closed = false
+			break
 		await physics_frame
 		frames += 1
-	_expect(frames >= 85 and frames <= 95, "FT13A the map opens between 85 and 95 frames after landing (%d)" % frames)
+	_expect(stayed_closed and frames == 120 and not _picker.is_open(), "FT13A the map stays closed for 120 frames after landing")
 
 
 func _test_reset_from_picker() -> void:
+	_picker.open_picker()
 	var press := InputEventAction.new()
 	press.action = "reset_drop"
 	press.pressed = true
