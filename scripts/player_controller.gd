@@ -54,6 +54,7 @@ const LADDER_LURCH_LOCK_S := 0.10
 const LADDER_LURCH_PUSH_MPS := 5.0
 const LADDER_LURCH_UP_MPS := 3.0
 const FLIPS_UNLOCKED := true
+const DEV_DROP_KEYS := false
 const FLIP_DURATION_S := 0.60
 const FLIP_RECOVER_S := 0.25
 
@@ -168,7 +169,27 @@ func clip_shots() -> int:
 
 
 func drop_label() -> String:
+	var index := _clip.active_drop
+	if index >= 1 and index <= _spawns.size() and _spawns[index - 1].has_meta("spawn_name"):
+		return spawn_title(index)
 	return _clip.drop_label()
+
+
+func spawn_markers() -> Array[Marker3D]:
+	return _spawns
+
+
+func spawn_title(index: int) -> String:
+	if index < 1 or index > _spawns.size():
+		return "DROP %d" % index
+	var marker := _spawns[index - 1]
+	if not marker.has_meta("spawn_name"):
+		return "DROP %d" % index
+	var height := roundi(marker.global_position.y)
+	var difficulty := ""
+	if marker.has_meta("difficulty"):
+		difficulty = str(marker.get_meta("difficulty"))
+	return "%d  %s %dM  %s" % [index, str(marker.get_meta("spawn_name")), height, difficulty]
 
 
 func is_clip_ready() -> bool:
@@ -573,13 +594,13 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _is_flip_press(event, KEY_C, JOY_BUTTON_DPAD_DOWN):
 		flip_pressed(false)
 		return
-	if event.is_action_pressed("drop_1"):
+	if DEV_DROP_KEYS and event.is_action_pressed("drop_1"):
 		teleport_to_drop(1)
-	elif event.is_action_pressed("drop_2"):
+	elif DEV_DROP_KEYS and event.is_action_pressed("drop_2"):
 		teleport_to_drop(2)
-	elif event.is_action_pressed("drop_3"):
+	elif DEV_DROP_KEYS and event.is_action_pressed("drop_3"):
 		teleport_to_drop(3)
-	elif event.is_action_pressed("drop_4"):
+	elif DEV_DROP_KEYS and event.is_action_pressed("drop_4"):
 		teleport_to_drop(4)
 	elif event.is_action_pressed("reset_drop"):
 		teleport_to_drop(_clip.active_drop)

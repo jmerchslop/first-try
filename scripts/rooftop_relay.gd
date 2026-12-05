@@ -108,12 +108,27 @@ func _build() -> void:
 	var points := Node3D.new()
 	points.name = "DropPoints"
 	add_child(points)
+	var spawn_names: PackedStringArray = ["CATWALK", "ATRIUM", "TOWER", "CRANE"]
+	var spawn_difficulty: PackedStringArray = ["EASY", "MEDIUM", "HARD", "EXPERT"]
 	for index in SPAWN_FEET.size():
 		var marker := Marker3D.new()
 		marker.name = "Spawn_%d" % (index + 1)
 		marker.position = SPAWN_FEET[index]
 		marker.rotation_degrees = Vector3(0.0, SPAWN_YAW[index], 0.0)
+		marker.set_meta("spawn_name", spawn_names[index])
+		marker.set_meta("difficulty", spawn_difficulty[index])
 		points.add_child(marker)
+	var bounds := Node3D.new()
+	bounds.name = "MinimapBounds"
+	add_child(bounds)
+	var bounds_min := Node3D.new()
+	bounds_min.name = "Min"
+	bounds_min.position = Vector3(-27.0, 0.0, -27.0)
+	bounds.add_child(bounds_min)
+	var bounds_max := Node3D.new()
+	bounds_max.name = "Max"
+	bounds_max.position = Vector3(27.0, 0.0, 27.0)
+	bounds.add_child(bounds_max)
 
 	var targets := Node3D.new()
 	targets.name = "Targets"

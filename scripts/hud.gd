@@ -2,6 +2,9 @@ class_name FirstTryHud
 extends CanvasLayer
 
 const HINT := "1-4 DROP  R RESET  LMB FIRE  RMB ADS  Q SWAP  F INSPECT  ESC SETTINGS"
+const HINT_PICKER := "TAB MAP  R RESET  LMB FIRE  RMB ADS  Q SWAP  F INSPECT  ESC SETTINGS"
+const BANNER_HINT := "R RETRY   1-4 DROP"
+const BANNER_HINT_PICKER := "R RETRY   TAB MAP"
 const TAPE_REST := Color(0.96, 0.97, 0.99)
 const TAPE_WARN := Color(1.0, 0.35, 0.08)
 const DRAIN_PULSE_HZ := 2.0
@@ -44,6 +47,7 @@ var _tape_chain_font_size := 28
 var _pulse_phase := 0.0
 var _tape_pulsing := false
 var _tap_flash: Control
+var _picker: SpawnPicker
 
 
 func _ready() -> void:
@@ -59,6 +63,7 @@ func _ready() -> void:
 	if _player != null and not _player.clip_changed.is_connected(_refresh_banner):
 		_player.clip_changed.connect(_refresh_banner)
 		_player.clip_changed.connect(_refresh_tape)
+	_ensure_picker()
 	_refresh_banner()
 	_refresh_tape()
 
@@ -124,7 +129,12 @@ func _process(delta: float) -> void:
 	_kills_label.text = "KILLS: %d / %d" % [_player.clip_kills(), target_count]
 	_shots_label.text = "SHOTS: %d" % _player.clip_shots()
 	_drop_label.text = _player.drop_label()
-	_hint_label.visible = _player.is_clip_ready()
+	_ensure_picker()
+	var picker_on := _picker != null and _picker.is_active()
+	_hint_label.text = HINT_PICKER if picker_on else HINT
+	_hint_label.visible = _player.is_clip_ready() and not (_picker != null and _picker.is_open())
+	if _banner_hint != null:
+		_banner_hint.text = BANNER_HINT_PICKER if picker_on else BANNER_HINT
 	_scope.visible = _player.is_ads() and not get_tree().paused
 	_refresh_banner()
 	_refresh_tape()
@@ -166,6 +176,23 @@ func tape_math_text() -> String:
 
 func likes() -> int:
 	return _player.likes() if _player != null else 0
+
+
+func spawn_picker() -> SpawnPicker:
+	return _picker
+
+
+func hint_text() -> String:
+	return _hint_label.text if _hint_label != null else ""
+
+
+func _ensure_picker() -> void:
+	if _picker != null or _player == null:
+		return
+	_picker = SpawnPicker.new()
+	_picker.name = "SpawnPicker"
+	add_child(_picker)
+	_picker.setup(_player)
 
 
 func tape_chain_font_size() -> int:
@@ -301,7 +328,7 @@ func _build_banner() -> void:
 	_banner.add_child(_banner_likes)
 	_banner_hint = _label(24)
 	_banner_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_banner_hint.text = "R RETRY   1-4 DROP"
+	_banner_hint.text = BANNER_HINT
 	_banner.add_child(_banner_hint)
 
 
@@ -495,7 +522,7 @@ func _build_pause() -> void:
 	column.add_child(_fov_slider)
 
 	var keys := _label(18)
-	keys.text = "WASD move    Mouse look    Space jump\nLMB fire    RMB hold ADS    Q swap    F inspect\n1 2 3 4 teleport    R reset drop    Esc settings\nE frontflip    C backflip\nIn the air, Esc or Start is a menu tap"
+	keys.text = "WASD move    Mouse look    Space jump\nLMB fire    RMB hold ADS    Q swap    F inspect\nTab spawn map    R reset drop    Esc settings\nE frontflip    C backflip\nIn the air, Esc or Start is a menu tap"
 	keys.add_theme_color_override("font_color", Color("#CBD5E1"))
 	column.add_child(keys)
 
