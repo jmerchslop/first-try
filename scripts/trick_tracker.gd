@@ -23,7 +23,9 @@ const LABEL_YY := "Y-Y"
 const INSPECT_BASE := 300
 const LABEL_INSPECT := "INSPECT"
 const GADGET_SWAP_BASE := 300
+const GADGET_THROW_BASE := 450
 const LABEL_GADGET_SWAP := "GADGET SWAP"
+const LABEL_GADGET_THROW := "KNIFE THROW"
 const PAUSE_BASE := 300
 const PAUSE_SHOT_BASE := 500
 const LABEL_PAUSE := "PAUSE"
@@ -194,9 +196,23 @@ func register_gadget_swap() -> bool:
 	if not _airborne or _settled:
 		return false
 	for label in _chain:
-		if label == LABEL_GADGET_SWAP:
+		if label == LABEL_GADGET_SWAP or label == LABEL_GADGET_THROW:
 			return false
 	_chain.append(LABEL_GADGET_SWAP)
+	return true
+
+
+func register_gadget_throw() -> bool:
+	if not _airborne or _settled:
+		return false
+	for label in _chain:
+		if label == LABEL_GADGET_THROW:
+			return false
+	for index in range(_chain.size() - 1, -1, -1):
+		if _chain[index] == LABEL_GADGET_SWAP:
+			_chain[index] = LABEL_GADGET_THROW
+			return true
+	_chain.append(LABEL_GADGET_THROW)
 	return true
 
 
@@ -428,7 +444,7 @@ func _category(label: String) -> String:
 		return "yy"
 	if label == LABEL_INSPECT:
 		return "inspect"
-	if label == LABEL_GADGET_SWAP:
+	if label == LABEL_GADGET_SWAP or label == LABEL_GADGET_THROW:
 		return "gadget"
 	if label == LABEL_PAUSE or label == LABEL_PAUSE_SHOT:
 		return "pause"
@@ -483,6 +499,8 @@ func _base_for(id: String) -> int:
 			return INSPECT_BASE
 		LABEL_GADGET_SWAP:
 			return GADGET_SWAP_BASE
+		LABEL_GADGET_THROW:
+			return GADGET_THROW_BASE
 		LABEL_PAUSE:
 			return PAUSE_BASE
 		LABEL_PAUSE_SHOT:

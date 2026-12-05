@@ -50,6 +50,7 @@ const GADGET_ROTATION_DEG := Vector3(14.0, 12.0, -10.0)
 const GADGET_HOLSTER_DROP_M := 0.40
 const GADGET_VIEWMODEL_PATH := "res://assets/models/gadgets/throwing_knife_viewmodel.glb"
 const GADGET_ROOT_NODE := "KnifeViewmodel"
+const GADGET_THROW_LOCK_S := 0.45
 const INSPECT_ANIM_S := 0.60
 const INSPECT_FIRE_LOCK_S := 0.25
 const INSPECT_POS := Vector3(-0.16, 0.11, -0.04)
@@ -98,6 +99,10 @@ var _gadget_state := "NONE"
 var _gadget_dip_now := 0.0
 var _gadget_raise_left := 0.0
 var _gadget_hold_s := 0.0
+var _gadget_spent := false
+var _throw_lock_left := 0.0
+var _fire_latched := false
+var _thrown: ThrownKnife
 var _tricks := TrickTracker.new()
 var _last_yaw: float = 0.0
 var _yaw_seeded: bool = false
@@ -283,12 +288,73 @@ func gadget_node() -> Node3D:
 	return _gadget
 
 
+func gadget_ready() -> bool:
+	return _gadget_state == "READY" and is_equal_approx(_gadget_dip_now, 1.0)
+
+
+func gadget_spent() -> bool:
+	return _gadget_spent
+
+
+func gadget_fire_locked() -> bool:
+	return gadget_out() or _throw_lock_left > 0.0
+
+
+func throw_knife() -> void:
+	if not _booted or (get_tree() != null and get_tree().paused):
+		return
+	if not gadget_ready() or _gadget_spent:
+		return
+	if _ads or is_flipping():
+		return
+	if _clip.state == ClipState.State.LANDED or _clip.round_over:
+		return
+	_gadget_spent = true
+	_fire_latched = true
+	_throw_lock_left = GADGET_THROW_LOCK_S
+	# The hand is empty at once. The rifle still comes back over the usual lower.
+	_gadget_state = "LOWERING"
+	_spawn_thrown_knife()
+	var airborne := _clip.state == ClipState.State.AIRBORNE
+	_tricks.set_airborne(airborne)
+	if airborne:
+		_take_drain_snap()
+		if _tricks.register_gadget_throw():
+			_commit_trick()
+	clip_changed.emit()
+	_apply_swap_pose()
+
+
+func _spawn_thrown_knife() -> void:
+	_free_thrown_knife()
+	var knife := ThrownKnife.new()
+	knife.name = "ThrownKnife"
+	get_parent().add_child(knife)
+	var forward := -_camera.global_transform.basis.z
+	knife.launch(_camera.global_position, forward, _gravity, get_rid())
+	_thrown = knife
+
+
+func _free_thrown_knife() -> void:
+	if _thrown == null:
+		return
+	if is_instance_valid(_thrown):
+		var parent := _thrown.get_parent()
+		if parent != null:
+			parent.remove_child(_thrown)
+		_thrown.free()
+	_thrown = null
+
+
 func gadget_pressed() -> void:
 	if not _booted or (get_tree() != null and get_tree().paused):
 		return
 	if _ads or inspect_running() or _swap_left_s > 0.0 or is_flipping():
 		return
 	if _clip.state == ClipState.State.LANDED or _clip.round_over:
+		return
+	# One knife per clip. After a throw, G does nothing until the next spawn.
+	if _gadget_spent:
 		return
 	# A lower already in progress is left alone, so a second G cannot reverse it.
 	if _gadget_state == "LOWERING":
@@ -386,6 +452,8 @@ func tick_swap(delta: float) -> void:
 	_tick_inspect(delta)
 	var gadget_was := gadget_out()
 	_tick_gadget(delta)
+	if _throw_lock_left > 0.0:
+		_throw_lock_left = maxf(_throw_lock_left - delta, 0.0)
 	if was_running or inspect_was or gadget_was or gadget_out():
 		_apply_swap_pose()
 	_sync_drain()
@@ -506,6 +574,10 @@ func teleport_to_drop(index: int) -> void:
 	ladder_release_reason = ""
 	_clear_flip()
 	_clear_gadget()
+	_free_thrown_knife()
+	_gadget_spent = false
+	_throw_lock_left = 0.0
+	_fire_latched = false
 	velocity = Vector3.ZERO
 	global_transform = spawn.global_transform
 	global_position = spawn.global_position + Vector3(0.0, 0.02, 0.0)
@@ -570,7 +642,7 @@ func fire_sniper() -> bool:
 		return false
 	if inspect_fire_locked():
 		return false
-	if flip_fire_locked() or gadget_out():
+	if flip_fire_locked() or gadget_fire_locked():
 		return false
 	_hold_drain()
 	_cancel_inspect()
@@ -697,6 +769,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _is_flip_press(event, KEY_G, JOY_BUTTON_X):
 		gadget_pressed()
 		return
+	if event.is_action_pressed("fire") and gadget_ready():
+		throw_knife()
+		get_viewport().set_input_as_handled()
+		return
 	if DEV_DROP_KEYS and event.is_action_pressed("drop_1"):
 		teleport_to_drop(1)
 	elif DEV_DROP_KEYS and event.is_action_pressed("drop_2"):
@@ -731,7 +807,10 @@ func _physics_process(delta: float) -> void:
 		_apply_camera_pose()
 	if _ads:
 		_ads_hold_s += delta
-	if Input.is_action_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+	if _fire_latched:
+		if not Input.is_action_pressed("fire"):
+			_fire_latched = false
+	elif Input.is_action_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		fire_sniper()
 	_tick_hang(delta)
 	var clip_before := _clip.state
@@ -1376,7 +1455,7 @@ func _apply_gadget_pose() -> void:
 	var dip := gadget_dip()
 	_gadget.position = GADGET_POSITION + Vector3(0.0, -GADGET_HOLSTER_DROP_M * (1.0 - dip), 0.0)
 	_gadget.rotation_degrees = GADGET_ROTATION_DEG
-	_gadget.visible = dip > 0.0 and not _ads and not inspect_running()
+	_gadget.visible = dip > 0.0 and not _ads and not inspect_running() and not _gadget_spent
 
 
 static func gadget_viewmodel_from(path: String) -> Node3D:
@@ -1399,12 +1478,14 @@ static func gadget_viewmodel_from(path: String) -> Node3D:
 	return _greybox_knife()
 
 
-static func _greybox_knife() -> Node3D:
+static func _greybox_knife(root_name: String = GADGET_ROOT_NODE, pivot_at_tip: bool = false) -> Node3D:
 	var knife := Node3D.new()
-	knife.name = GADGET_ROOT_NODE
-	knife.add_child(_knife_box("Knife_Handle", Vector3(0.018, 0.018, 0.085), "#1A1C1E", Vector3(0.0, 0.0, 0.0)))
-	knife.add_child(_knife_box("Knife_Guard", Vector3(0.032, 0.008, 0.006), "#2E343B", Vector3(0.0, 0.0, -0.0455)))
-	knife.add_child(_knife_box("Knife_Blade", Vector3(0.032, 0.006, 0.140), "#8A94A0", Vector3(0.0, 0.0, -0.1135)))
+	knife.name = root_name
+	# The blade tip sits 0.1835 m in front of the grip. A world knife pivots there.
+	var shift := Vector3(0.0, 0.0, 0.1835) if pivot_at_tip else Vector3.ZERO
+	knife.add_child(_knife_box("Knife_Handle", Vector3(0.018, 0.018, 0.085), "#1A1C1E", Vector3(0.0, 0.0, 0.0) + shift))
+	knife.add_child(_knife_box("Knife_Guard", Vector3(0.032, 0.008, 0.006), "#2E343B", Vector3(0.0, 0.0, -0.0455) + shift))
+	knife.add_child(_knife_box("Knife_Blade", Vector3(0.032, 0.006, 0.140), "#8A94A0", Vector3(0.0, 0.0, -0.1135) + shift))
 	return knife
 
 
