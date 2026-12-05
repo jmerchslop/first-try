@@ -22,6 +22,7 @@ const VIEW_KICK_RETURN_DEG := 18.0
 const PITCH_LIMIT_DEG := 89.0
 const WORLD_MASK := 1
 const SNIPER_VIEWMODEL_SCENE := preload("res://assets/models/weapons/sniper_viewmodel.glb")
+const PISTOL_VIEWMODEL_SCENE := preload("res://assets/models/weapons/pistol_viewmodel.glb")
 # Hip viewmodel, in Camera3D space (+X right, +Y up, -Z forward), metres and degrees.
 # The glb is already in metres. Scale stays 1. The grip is the root and the barrel points -Z.
 const VIEWMODEL_POSITION := Vector3(0.26, -0.28, -0.85)
@@ -34,6 +35,9 @@ const VIEWMODEL_Z_CLIP_SCALE := 0.50
 # Muzzle empty, in the viewmodel's own space. The bore points down local -Z.
 const MUZZLE_LOCAL := Vector3(0.0, 0.092, -0.850)
 const SWAP_ANIM_S := 0.30
+const PISTOL_POSITION := Vector3(0.14, -0.15, -0.52)
+const PISTOL_ROTATION_DEG := Vector3(6.0, 12.0, 0.0)
+const PISTOL_HOLSTER_DROP_M := 0.40
 # The full-size rifle already fills the lower right. A vertical drop pushes the stock off
 # screen, so the swap dip is the nose-down pitch and the extra drop stays at zero.
 const SWAP_DIP_Y_M := 0.0
@@ -76,6 +80,7 @@ var _tracer_left: float = 0.0
 var _ads: bool = false
 var _booted: bool = false
 var _rifle: Node3D
+var _pistol: Node3D
 var _tricks := TrickTracker.new()
 var _last_yaw: float = 0.0
 var _yaw_seeded: bool = false
@@ -126,6 +131,7 @@ func _ready() -> void:
 	_camera = get_node("CameraPivot/Camera3D") as Camera3D
 	_gravity = float(ProjectSettings.get_setting("physics/3d/default_gravity"))
 	_build_rifle()
+	_build_pistol()
 	_build_tracer()
 	FirstTrySettings.live.settings_changed.connect(_on_settings_changed)
 	_on_settings_changed()
@@ -943,6 +949,7 @@ func _apply_swap_pose() -> void:
 	var look := inspect_dip()
 	_rifle.position = VIEWMODEL_POSITION + Vector3(0.0, -SWAP_DIP_Y_M * dip, 0.0) + INSPECT_POS * look
 	_rifle.rotation_degrees = VIEWMODEL_ROTATION_DEG + Vector3(-SWAP_DIP_PITCH_DEG * dip, 0.0, 0.0) + INSPECT_ROT_DEG * look
+	_apply_pistol_pose(dip)
 
 
 func _apply_fov() -> void:
@@ -955,6 +962,7 @@ func _apply_fov() -> void:
 		_camera.fov = base
 	if _rifle != null:
 		_rifle.visible = not _ads
+	_apply_pistol_pose(swap_dip())
 
 
 func _apply_camera_pose() -> void:
@@ -1080,6 +1088,34 @@ func _build_rifle() -> void:
 	muzzle.position = MUZZLE_LOCAL
 	rifle.add_child(muzzle)
 	_rifle = rifle
+
+
+func _build_pistol() -> void:
+	var pistol := Node3D.new()
+	pistol.name = "Pistol"
+	pistol.visible = false
+	pistol.scale = Vector3.ONE
+	_camera.add_child(pistol)
+	var imported := PISTOL_VIEWMODEL_SCENE.instantiate()
+	var viewmodel := imported.get_node("PistolViewmodel") as Node3D
+	viewmodel.owner = null
+	imported.remove_child(viewmodel)
+	viewmodel.position = Vector3.ZERO
+	viewmodel.rotation = Vector3.ZERO
+	viewmodel.scale = Vector3.ONE
+	pistol.add_child(viewmodel)
+	imported.free()
+	_prepare_viewmodel_meshes(viewmodel)
+	_pistol = pistol
+	_apply_pistol_pose(0.0)
+
+
+func _apply_pistol_pose(dip: float) -> void:
+	if _pistol == null:
+		return
+	_pistol.position = PISTOL_POSITION + Vector3(0.0, -PISTOL_HOLSTER_DROP_M * (1.0 - dip), 0.0)
+	_pistol.rotation_degrees = PISTOL_ROTATION_DEG
+	_pistol.visible = dip > 0.0 and not _ads and not inspect_running()
 
 
 func _prepare_viewmodel_meshes(root: Node) -> void:
