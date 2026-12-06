@@ -98,7 +98,7 @@ func _test_flip_playback() -> void:
 	_expect(not moved, "FT15A the body does not move during the freeze")
 	_expect(ticks >= 28 and ticks <= 32 and _player.is_replaying() and not _player.is_hit_stopping(), "FT15A auto-play starts after 30 ticks")
 	await process_frame
-	_expect(not _hud.banner_visible() and _hud.replay_visible() and _hud.replay_title() == "● REPLAY" and _hud.replay_hint() == "K / SPACE / ESC  SKIP     R RETRY", "FT15A the replay hides the banner and shows the tag")
+	_expect(not _hud.banner_visible() and _hud.replay_visible() and _hud.replay_title() == "● KILLCAM" and _hud.replay_hint() == "K / SPACE / ESC  SKIP     R RETRY", "FT15A the replay hides the banner and shows the tag")
 	_expect(not target.is_down() and _player.global_position.distance_to(freeze_pos) > 3.0, "FT15A the replay starts with Target_6 standing, far from the freeze")
 	var origin := _player.replay_index()
 	var span := _player.killcam_frame_count() - origin
