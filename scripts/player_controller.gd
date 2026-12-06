@@ -1,0 +1,1948 @@
+class_name PlayerController
+extends CharacterBody3D
+
+## First-person body, pinpoint sniper, and drop teleports.
+
+const WALK_SPEED := 6.0
+const JUMP_VELOCITY := 6.0
+const GROUND_ACCEL := 80.0
+const AIR_ACCEL := 10.0
+const EYE_HEIGHT := 1.6
+const SPREAD := 0.0
+const FIRE_RANGE_M := 200.0
+const FIRE_INTERVAL_S := 0.70
+const PIERCE_MAX_TARGETS := 4
+const WALLBANG_MAX_LAYERS := 1
+const RICOCHET_MAX_BOUNCES := 1
+const RICOCHET_TRACER_SECONDS := 0.30
+const COLLATERAL_MIN := 2
+const TRACER_SECONDS := 0.10
+const VIEW_KICK_DEG := 2.0
+const VIEW_KICK_RETURN_DEG := 18.0
+const PITCH_LIMIT_DEG := 89.0
+const WORLD_MASK := 1
+const SNIPER_VIEWMODEL_SCENE := preload("res://assets/models/weapons/sniper_viewmodel.glb")
+const PISTOL_VIEWMODEL_SCENE := preload("res://assets/models/weapons/pistol_viewmodel.glb")
+# Hip viewmodel, in Camera3D space (+X right, +Y up, -Z forward), metres and degrees.
+# The glb is already in metres. Scale stays 1. The grip is the root and the barrel points -Z.
+const VIEWMODEL_POSITION := Vector3(0.26, -0.28, -0.85)
+const VIEWMODEL_ROTATION_DEG := Vector3(4.0, 0.0, 0.0)
+const VIEWMODEL_SCALE := 1.0
+# The gun draws with its own fixed vertical FOV, so the FOV slider (70-120) never resizes it.
+const VIEWMODEL_FOV := 50.0
+# Pulls the gun's depth toward the camera so walls never cut through it.
+const VIEWMODEL_Z_CLIP_SCALE := 0.50
+# Muzzle empty, in the viewmodel's own space. The bore points down local -Z.
+const MUZZLE_LOCAL := Vector3(0.0, 0.092, -0.850)
+const SWAP_ANIM_S := 0.30
+const SWAP_ONE_WAY_S := 0.15
+const SWAP_BOUNCE_S := 0.04
+const PISTOL_POSITION := Vector3(0.14, -0.15, -0.52)
+const PISTOL_ROTATION_DEG := Vector3(6.0, 12.0, 0.0)
+const PISTOL_HOLSTER_DROP_M := 0.40
+# Downward drop that takes the rifle off the bottom of the 50 degree viewmodel view.
+const SWAP_DIP_Y_M := 0.50
+const SWAP_DIP_PITCH_DEG := 32.0
+const SWAP_RIFLE_HIDE_DIP := 0.80
+const GADGET_RAISE_S := 0.25
+const GADGET_LOWER_S := 0.20
+const GADGET_HOLD_MAX_S := 2.0
+const GADGET_POSITION := Vector3(0.14, -0.12, -0.42)
+const GADGET_ROTATION_DEG := Vector3(14.0, 12.0, -10.0)
+const GADGET_HOLSTER_DROP_M := 0.40
+const GADGET_VIEWMODEL_PATH := "res://assets/models/gadgets/throwing_knife_viewmodel.glb"
+const GADGET_ROOT_NODE := "KnifeViewmodel"
+const GADGET_THROW_LOCK_S := 0.45
+const HIT_STOP_S := 0.50
+const REPLAY_SLOW_SPEED := 0.25
+const REPLAY_SLOW_BEFORE_FRAMES := 15
+const REPLAY_SLOW_AFTER_FRAMES := 30
+
+static var force_killcam_auto_for_tests := false
+const INSPECT_ANIM_S := 0.60
+const INSPECT_FIRE_LOCK_S := 0.25
+const INSPECT_POS := Vector3(-0.16, 0.11, -0.04)
+const INSPECT_ROT_DEG := Vector3(-6.0, 34.0, -14.0)
+const PAUSE_TAP_FLASH_S := 0.15
+const LADDER_HANG_MAX_S := 1.2
+const LADDER_HANG_OFFSET_M := 0.55
+const LADDER_SIDE_CLAMP_M := 0.3
+const LADDER_LURCH_LOCK_S := 0.10
+const LADDER_LURCH_PUSH_MPS := 5.0
+const LADDER_LURCH_UP_MPS := 3.0
+const FLIPS_UNLOCKED := true
+const DEV_DROP_KEYS := false
+const FLIP_DURATION_S := 0.60
+const FLIP_RECOVER_S := 0.25
+
+signal clip_changed
+
+var confirmed_hits_serial: int = 0
+var last_collider_name: String = ""
+var last_shot_kill_names: PackedStringArray = PackedStringArray()
+var last_shot_end: Vector3 = Vector3.ZERO
+var shot_passed_wallbang: bool = false
+var shot_bounced: bool = false
+var last_bounce_point: Vector3 = Vector3.ZERO
+var last_bounce_dir: Vector3 = Vector3.ZERO
+var ladder_release_reason: String = ""
+
+var _clip := ClipState.new()
+var _camera_pivot: Node3D
+var _camera: Camera3D
+var _tracer: MeshInstance3D
+var _tracer_bounce: MeshInstance3D
+var _spawns: Array[Marker3D] = []
+var _gravity: float = 9.8
+var _pitch: float = 0.0
+var _kick: float = 0.0
+var _cooldown: float = 0.0
+var _tracer_left: float = 0.0
+var _ads: bool = false
+var _booted: bool = false
+var _rifle: Node3D
+var _pistol: Node3D
+var _gadget: Node3D
+var _gadget_state := "NONE"
+var _gadget_dip_now := 0.0
+var _gadget_raise_left := 0.0
+var _gadget_hold_s := 0.0
+var _gadget_spent := false
+var _throw_lock_left := 0.0
+var _fire_latched := false
+var _thrown: ThrownKnife
+var _killcam := KillcamRecorder.new()
+var _hit_stop_left := 0.0
+var _replaying := false
+var _replay_frames: Array[Dictionary] = []
+var _replay_index := 0
+var _replay_cursor := 0.0
+var _replay_kill_index := -1
+var _replay_marked_upto := -1
+var _replay_frame: Dictionary = {}
+var _live_pose: Dictionary = {}
+var _pending_kill_record := false
+var _kill_downs: PackedStringArray = PackedStringArray()
+var _tricks := TrickTracker.new()
+var _last_yaw: float = 0.0
+var _yaw_seeded: bool = false
+var _ads_hold_s: float = 0.0
+var _swap_clock_s: float = 0.0
+var _swap_left_s: float = 0.0
+var _swap_first_tap_s: float = -1.0
+var _weapon_pistol := false
+var _swap_from_dip := 0.0
+var _swap_to_dip := 0.0
+var _swap_span_s := 0.0
+var _yy_arm_clock := -1.0
+var _swap_key_down: bool = false
+var _swap_last_accept_clock: float = -1.0
+var swap_presses_accepted: int = 0
+var swap_presses_dropped: int = 0
+var _inspect_left_s: float = 0.0
+var _hang_ladder: Node3D = null
+var _hang_left: float = 0.0
+var _used_ladders: Array[String] = []
+var _flip_front: bool = true
+var _flip_left: float = 0.0
+var _flip_offset: float = 0.0
+var _flip_twist_deg: float = 0.0
+var _flip_recover_left: float = 0.0
+var _pause_tap_clock: float = -1.0
+var _pause_flash_start: float = -1.0
+var _pause_flash_closed: bool = true
+var _had_aim_trick: bool = false
+var _fast_yaw: bool = false
+var _last_trick_clock: float = 0.0
+var _air_start_clock: float = 0.0
+var _shot_hold: bool = false
+var _draining: bool = false
+var _drain_origin_raw: float = 0.0
+var _drain_origin_shown: float = 0.0
+var _frozen_base_lost: float = 0.0
+var _frozen_mult_steps: int = 0
+var _snap_loss: float = 0.0
+var _snap_steps: int = 0
+var _snap_draining: bool = false
+
+
+static func shot_direction(forward: Vector3) -> Vector3:
+	# Pinpoint: spread stays 0, so the ray is the camera forward with no random cone.
+	if not is_zero_approx(SPREAD):
+		push_error("fire_sniper spread must be 0.0")
+	return forward.normalized()
+
+
+static func ads_fov_for(base_fov: float) -> float:
+	return maxf(30.0, base_fov * 0.40)
+
+
+func _ready() -> void:
+	add_to_group("player")
+	collision_layer = 2
+	collision_mask = WORLD_MASK
+	floor_snap_length = 0.25
+	floor_max_angle = deg_to_rad(50.0)
+	_camera_pivot = get_node("CameraPivot") as Node3D
+	_camera = get_node("CameraPivot/Camera3D") as Camera3D
+	_gravity = float(ProjectSettings.get_setting("physics/3d/default_gravity"))
+	_build_rifle()
+	_build_pistol()
+	_build_gadget()
+	_build_tracer()
+	FirstTrySettings.live.settings_changed.connect(_on_settings_changed)
+	_on_settings_changed()
+
+
+func boot() -> void:
+	_cache_spawns()
+	_booted = true
+	teleport_to_drop(1)
+	_capture_mouse()
+
+
+func get_clip() -> ClipState:
+	return _clip
+
+
+func clip_status_text() -> String:
+	return _clip.status_text()
+
+
+func clip_kills() -> int:
+	return _clip.kills
+
+
+func clip_shots() -> int:
+	return _clip.shots
+
+
+func drop_label() -> String:
+	var index := _clip.active_drop
+	if index >= 1 and index <= _spawns.size() and _spawns[index - 1].has_meta("spawn_name"):
+		return spawn_title(index)
+	return _clip.drop_label()
+
+
+func spawn_markers() -> Array[Marker3D]:
+	return _spawns
+
+
+func spawn_title(index: int) -> String:
+	if index < 1 or index > _spawns.size():
+		return "DROP %d" % index
+	var marker := _spawns[index - 1]
+	if not marker.has_meta("spawn_name"):
+		return "DROP %d" % index
+	var height := roundi(marker.global_position.y)
+	var difficulty := ""
+	if marker.has_meta("difficulty"):
+		difficulty = str(marker.get_meta("difficulty"))
+	return "%d  %s %dM  %s" % [index, str(marker.get_meta("spawn_name")), height, difficulty]
+
+
+func is_clip_ready() -> bool:
+	return _clip.state == ClipState.State.READY
+
+
+func is_ads() -> bool:
+	if _replaying and _replay_frame.has("ads"):
+		return bool(_replay_frame["ads"])
+	return _ads
+
+
+func set_ads_held(held: bool) -> void:
+	if held and _weapon_pistol:
+		return
+	if held != _ads:
+		_ads_hold_s = 0.0
+	_ads = held
+	if held:
+		_cancel_inspect()
+		_clear_gadget()
+	_apply_fov()
+
+
+func apply_yaw_degrees(delta_deg: float) -> void:
+	rotation.y = wrapf(rotation.y + deg_to_rad(delta_deg), -PI, PI)
+	_tricks.set_airborne(_clip.state == ClipState.State.AIRBORNE)
+	_take_drain_snap()
+	_tricks.add_yaw_degrees(delta_deg)
+	if _tricks.take_switchback_pulse():
+		_commit_trick()
+	elif _draining:
+		_push_drain()
+	_seed_yaw()
+
+
+func inspect_pressed() -> void:
+	if get_tree() != null and get_tree().paused:
+		return
+	if gadget_out():
+		return
+	if _ads or _inspect_left_s > 0.0 or _swap_left_s > 0.0 or _weapon_pistol:
+		return
+	if _clip.round_over or _clip.state == ClipState.State.LANDED:
+		return
+	_inspect_left_s = INSPECT_ANIM_S
+	var airborne := _clip.state == ClipState.State.AIRBORNE
+	_tricks.set_airborne(airborne)
+	if airborne:
+		_take_drain_snap()
+		if _tricks.register_inspect():
+			_commit_trick()
+	_apply_swap_pose()
+
+
+func inspect_running() -> bool:
+	return _inspect_left_s > 0.0
+
+
+func inspect_dip() -> float:
+	if _inspect_left_s <= 0.0:
+		return 0.0
+	var progress := 1.0 - _inspect_left_s / INSPECT_ANIM_S
+	return sin(PI * progress)
+
+
+func gadget_out() -> bool:
+	return _gadget_state != "NONE"
+
+
+func gadget_state() -> String:
+	return _gadget_state
+
+
+func gadget_dip() -> float:
+	return _gadget_dip_now
+
+
+func gadget_node() -> Node3D:
+	return _gadget
+
+
+func gadget_ready() -> bool:
+	return _gadget_state == "READY" and is_equal_approx(_gadget_dip_now, 1.0)
+
+
+func gadget_spent() -> bool:
+	return _gadget_spent
+
+
+func gadget_fire_locked() -> bool:
+	return gadget_out() or _throw_lock_left > 0.0
+
+
+func throw_knife() -> void:
+	if not _booted or (get_tree() != null and get_tree().paused):
+		return
+	if not gadget_ready() or _gadget_spent:
+		return
+	if _ads or is_flipping():
+		return
+	if _clip.state == ClipState.State.LANDED or _clip.round_over:
+		return
+	_gadget_spent = true
+	_fire_latched = true
+	_throw_lock_left = GADGET_THROW_LOCK_S
+	# The hand is empty at once. The rifle still comes back over the usual lower.
+	_gadget_state = "LOWERING"
+	_spawn_thrown_knife()
+	var airborne := _clip.state == ClipState.State.AIRBORNE
+	_tricks.set_airborne(airborne)
+	if airborne:
+		_take_drain_snap()
+		if _tricks.register_gadget_throw():
+			_commit_trick()
+	clip_changed.emit()
+	_apply_swap_pose()
+
+
+func _spawn_thrown_knife() -> void:
+	_free_thrown_knife()
+	var knife := ThrownKnife.new()
+	knife.name = "ThrownKnife"
+	get_parent().add_child(knife)
+	var forward := -_camera.global_transform.basis.z
+	knife.launch(_camera.global_position, forward, _gravity, get_rid())
+	_thrown = knife
+
+
+func _free_thrown_knife() -> void:
+	if _thrown == null:
+		return
+	if is_instance_valid(_thrown):
+		var parent := _thrown.get_parent()
+		if parent != null:
+			parent.remove_child(_thrown)
+		_thrown.free()
+	_thrown = null
+
+
+func gadget_pressed() -> void:
+	if not _booted or (get_tree() != null and get_tree().paused):
+		return
+	if _ads or inspect_running() or _swap_left_s > 0.0 or _weapon_pistol or is_flipping():
+		return
+	if _clip.state == ClipState.State.LANDED or _clip.round_over:
+		return
+	# One knife per clip. After a throw, G does nothing until the next spawn.
+	if _gadget_spent:
+		return
+	# A lower already in progress is left alone, so a second G cannot reverse it.
+	if _gadget_state == "LOWERING":
+		return
+	if _gadget_state == "NONE":
+		_gadget_state = "RAISING"
+		_gadget_raise_left = GADGET_RAISE_S
+		_gadget_dip_now = 0.0
+		_gadget_hold_s = 0.0
+		var airborne := _clip.state == ClipState.State.AIRBORNE
+		_tricks.set_airborne(airborne)
+		if airborne:
+			_take_drain_snap()
+			# Once per clip. A later pull-out still shows the knife and pays nothing.
+			if _tricks.register_gadget_swap():
+				_commit_trick()
+				clip_changed.emit()
+	else:
+		_gadget_state = "LOWERING"
+	_apply_swap_pose()
+
+
+func _tick_gadget(delta: float) -> void:
+	if _gadget_state == "RAISING":
+		_gadget_raise_left = maxf(_gadget_raise_left - delta, 0.0)
+		var progress := 1.0 - _gadget_raise_left / GADGET_RAISE_S
+		_gadget_dip_now = smoothstep(0.0, 1.0, progress)
+		if _gadget_raise_left <= 0.0:
+			_gadget_state = "READY"
+			_gadget_dip_now = 1.0
+			_gadget_hold_s = 0.0
+	elif _gadget_state == "READY":
+		_gadget_hold_s += delta
+		if _gadget_hold_s + 0.0001 >= GADGET_HOLD_MAX_S:
+			_gadget_state = "LOWERING"
+	elif _gadget_state == "LOWERING":
+		# Full travel takes 0.20 s, so a knife that is only halfway up finishes sooner.
+		_gadget_dip_now = maxf(_gadget_dip_now - delta / GADGET_LOWER_S, 0.0)
+		if _gadget_dip_now <= 0.0:
+			_gadget_state = "NONE"
+			_gadget_hold_s = 0.0
+			_gadget_raise_left = 0.0
+
+
+func _clear_gadget() -> void:
+	if _gadget_state == "NONE" and _gadget_dip_now <= 0.0:
+		return
+	_gadget_state = "NONE"
+	_gadget_dip_now = 0.0
+	_gadget_raise_left = 0.0
+	_gadget_hold_s = 0.0
+	_apply_swap_pose()
+
+
+func inspect_fire_locked() -> bool:
+	if _inspect_left_s <= 0.0:
+		return false
+	var elapsed := INSPECT_ANIM_S - _inspect_left_s
+	return elapsed + 0.0001 < INSPECT_FIRE_LOCK_S
+
+
+func _accept_swap_press() -> bool:
+	if _swap_key_down:
+		swap_presses_dropped += 1
+		print("[FT16A] ignored a Q press with no release since the last one")
+		return false
+	if _swap_last_accept_clock >= 0.0:
+		var gap := _swap_clock_s - _swap_last_accept_clock
+		if gap + 0.0001 < SWAP_BOUNCE_S:
+			swap_presses_dropped += 1
+			print("[FT16A] ignored a Q press %.3f s after the last one (bounce)" % gap)
+			return false
+	var since := "first Q press"
+	if _swap_last_accept_clock >= 0.0:
+		since = "%.3f s after the last accepted press" % (_swap_clock_s - _swap_last_accept_clock)
+	_swap_key_down = true
+	print("[FT16A] Q press accepted, %s" % since)
+	_swap_last_accept_clock = _swap_clock_s
+	swap_presses_accepted += 1
+	return true
+
+
+func swap_pressed() -> void:
+	if get_tree() != null and get_tree().paused:
+		return
+	if gadget_out():
+		return
+	if _inspect_left_s > 0.0:
+		return
+	if _ads or _clip.state == ClipState.State.LANDED or _clip.round_over:
+		return
+	var to_pistol := not _weapon_pistol
+	if _swap_left_s > 0.0:
+		to_pistol = _swap_to_dip < 0.5
+	var airborne := _clip.state == ClipState.State.AIRBORNE and not _clip.round_over
+	var closing := not to_pistol and _yy_arm_clock >= 0.0 and _swap_clock_s - _yy_arm_clock <= TrickTracker.YY_WINDOW_S + 0.0001
+	if to_pistol:
+		_yy_arm_clock = _swap_clock_s
+	else:
+		_yy_arm_clock = -1.0
+		if closing:
+			_tricks.set_airborne(airborne)
+			if airborne:
+				_take_drain_snap()
+				if _tricks.register_yy():
+					_commit_trick()
+	_swap_first_tap_s = _swap_clock_s
+	_begin_one_way(to_pistol)
+
+
+func tick_swap(delta: float) -> void:
+	var was_running := _swap_left_s > 0.0
+	var inspect_was := _inspect_left_s > 0.0
+	_swap_clock_s += delta
+	if _swap_key_down and not Input.is_action_pressed("swap_weapon"):
+		_swap_key_down = false
+	_swap_left_s = maxf(_swap_left_s - delta, 0.0)
+	if was_running and _swap_left_s <= 0.0:
+		_weapon_pistol = _swap_to_dip > 0.5
+		_swap_span_s = 0.0
+		_swap_first_tap_s = -1.0
+		if _weapon_pistol and _ads:
+			_ads = false
+			_ads_hold_s = 0.0
+	_tick_inspect(delta)
+	var gadget_was := gadget_out()
+	_tick_gadget(delta)
+	if _throw_lock_left > 0.0:
+		_throw_lock_left = maxf(_throw_lock_left - delta, 0.0)
+	if was_running or inspect_was or gadget_was or gadget_out():
+		_apply_swap_pose()
+	_sync_drain()
+
+
+func aim_settle_seconds() -> float:
+	if not _had_aim_trick or _fast_yaw:
+		return 0.0
+	return maxf(_swap_clock_s - _last_trick_clock, 0.0)
+
+
+func had_aim_trick() -> bool:
+	return _had_aim_trick
+
+
+func aim_settle_bonus() -> float:
+	return _tricks.aim_settle_bonus()
+
+
+func aim_settle_callout() -> String:
+	return _tricks.aim_settle_callout()
+
+
+func idle_air_timer() -> float:
+	if _clip.state != ClipState.State.AIRBORNE or _clip.round_over:
+		return 0.0
+	if _fast_yaw or is_flipping():
+		return 0.0
+	if _had_aim_trick:
+		return aim_settle_seconds()
+	return maxf(0.0, _swap_clock_s - _air_start_clock)
+
+
+func drain_warning() -> bool:
+	_sync_drain()
+	if _shot_hold or _clip.round_over or _clip.state != ClipState.State.AIRBORNE:
+		return false
+	return idle_air_timer() + 0.0001 >= TrickTracker.DEAD_AIR_GRACE_S
+
+
+func drain_active() -> bool:
+	_sync_drain()
+	return _draining
+
+
+func displayed_base() -> int:
+	_sync_drain()
+	return _tricks.displayed_base()
+
+
+func stored_base_sum() -> int:
+	return _tricks.base_sum()
+
+
+func displayed_unique() -> int:
+	_sync_drain()
+	return _tricks.displayed_unique()
+
+
+func note_airborne_yaw_speed(deg_per_sec: float) -> void:
+	if _clip.state != ClipState.State.AIRBORNE or _clip.round_over:
+		return
+	if deg_per_sec + 0.0001 >= TrickTracker.AIM_YAW_DPS:
+		_take_drain_snap()
+		_commit_trick()
+	_apply_yaw_speed(deg_per_sec)
+	_sync_drain()
+
+
+func swap_locked() -> bool:
+	return _swap_left_s > 0.0
+
+
+func swap_dip() -> float:
+	if _swap_left_s <= 0.0 or _swap_span_s <= 0.0:
+		return 1.0 if _weapon_pistol else 0.0
+	var along := clampf(1.0 - _swap_left_s / _swap_span_s, 0.0, 1.0)
+	return lerpf(_swap_from_dip, _swap_to_dip, sin(PI * 0.5 * along))
+
+
+func set_scope_for_test(held: bool, hold_s: float) -> void:
+	_ads = held
+	_ads_hold_s = hold_s
+	_apply_fov()
+
+
+func likes() -> int:
+	return _tricks.likes()
+
+
+func tape_visible() -> bool:
+	if _replaying and _replay_frame.has("tape_on"):
+		return bool(_replay_frame["tape_on"])
+	if _clip.state == ClipState.State.LANDED and not _clip.round_over:
+		return false
+	if _clip.round_over:
+		return _tricks.chain_text() != ""
+	return _tricks.has_trick()
+
+
+func tape_chain_text() -> String:
+	if _replaying and _replay_frame.has("chain"):
+		return str(_replay_frame["chain"])
+	return _tricks.chain_text()
+
+
+func tape_math_text() -> String:
+	if _replaying and _replay_frame.has("math"):
+		return str(_replay_frame["math"])
+	return _tricks.math_text()
+
+
+func camera_fov() -> float:
+	return _camera.fov
+
+
+func teleport_to_drop(index: int) -> void:
+	if index < 1 or index > _spawns.size():
+		return
+	var spawn := _spawns[index - 1]
+	_hang_ladder = null
+	_hang_left = 0.0
+	_used_ladders.clear()
+	ladder_release_reason = ""
+	stop_replay()
+	_clear_flip()
+	_clear_gadget()
+	_free_thrown_knife()
+	_gadget_spent = false
+	_throw_lock_left = 0.0
+	_fire_latched = false
+	velocity = Vector3.ZERO
+	global_transform = spawn.global_transform
+	global_position = spawn.global_position + Vector3(0.0, 0.02, 0.0)
+	velocity = Vector3.ZERO
+	_pitch = 0.0
+	_kick = 0.0
+	_cooldown = 0.0
+	_ads = false
+	_ads_hold_s = 0.0
+	_swap_left_s = 0.0
+	_swap_first_tap_s = -1.0
+	_weapon_pistol = false
+	_swap_from_dip = 0.0
+	_swap_to_dip = 0.0
+	_swap_span_s = 0.0
+	_yy_arm_clock = -1.0
+	_inspect_left_s = 0.0
+	clear_pause_tap()
+	_apply_swap_pose()
+	_tracer_left = 0.0
+	_tracer.visible = false
+	if _tracer_bounce != null:
+		_tracer_bounce.visible = false
+	_clip.reset_clip(index)
+	_restore_targets()
+	_tricks.clear()
+	_clear_aim_settle()
+	_seed_yaw()
+	_apply_camera_pose()
+	_apply_fov()
+	force_update_transform()
+	_pending_kill_record = false
+	_kill_downs = PackedStringArray()
+	_killcam.clear()
+	clip_changed.emit()
+
+
+func aim_at_world(point: Vector3) -> void:
+	var eye := global_position + Vector3(0.0, EYE_HEIGHT, 0.0)
+	var dir := point - eye
+	var horizontal := Vector2(dir.x, dir.z).length()
+	rotation.y = atan2(-dir.x, -dir.z)
+	_pitch = clampf(atan2(dir.y, horizontal), deg_to_rad(-PITCH_LIMIT_DEG), deg_to_rad(PITCH_LIMIT_DEG))
+	_kick = 0.0
+	_apply_camera_pose()
+	force_update_transform()
+	_seed_yaw()
+
+
+func aim_pitch_degrees(degrees: float) -> void:
+	_pitch = clampf(deg_to_rad(degrees), deg_to_rad(-PITCH_LIMIT_DEG), deg_to_rad(PITCH_LIMIT_DEG))
+	_kick = 0.0
+	_apply_camera_pose()
+
+
+func fire_sniper() -> bool:
+	shot_passed_wallbang = false
+	shot_bounced = false
+	last_bounce_point = Vector3.ZERO
+	last_bounce_dir = Vector3.ZERO
+	if not _booted or _camera == null:
+		return false
+	if get_tree() != null and get_tree().paused:
+		return false
+	if not _clip.can_fire():
+		return false
+	if _cooldown > 0.0:
+		return false
+	if _swap_left_s > 0.0 or _weapon_pistol:
+		return false
+	if inspect_fire_locked():
+		return false
+	if flip_fire_locked() or gadget_fire_locked():
+		return false
+	_hold_drain()
+	_cancel_inspect()
+	close_pause_flash()
+	var camera_origin := _camera.global_position
+	var forward := -_camera.global_transform.basis.z
+	var direction := shot_direction(forward)
+	var leg_origin := camera_origin
+	var travelled := 0.0
+	_cooldown = FIRE_INTERVAL_S
+	_clip.register_shot()
+	var exclude: Array[RID] = [get_rid()]
+	var kills := 0
+	var kills_after_bounce := 0
+	var kill_names := PackedStringArray()
+	var tracer_end := leg_origin + direction * FIRE_RANGE_M
+	var first_name := ""
+	var saw_first := false
+	var wallbang_layers := 0
+	var bounces := 0
+	while kills < PIERCE_MAX_TARGETS:
+		var remaining := FIRE_RANGE_M - travelled
+		if remaining <= 0.05:
+			break
+		var leg_end := leg_origin + direction * remaining
+		var query := PhysicsRayQueryParameters3D.create(leg_origin, leg_end)
+		query.collision_mask = WORLD_MASK
+		query.collide_with_bodies = true
+		query.collide_with_areas = false
+		query.exclude = exclude.duplicate()
+		var hit := get_world_3d().direct_space_state.intersect_ray(query)
+		if hit.is_empty():
+			tracer_end = leg_end
+			break
+		var hit_pos := hit.get("position") as Vector3
+		tracer_end = hit_pos
+		var collider := hit.get("collider") as Object
+		var hit_name := ""
+		if collider is Node:
+			hit_name = (collider as Node).name
+		if not saw_first:
+			first_name = hit_name
+			saw_first = true
+		if collider is TargetDummy:
+			var dummy := collider as TargetDummy
+			exclude.append(dummy.get_rid())
+			if dummy.is_down():
+				continue
+			if dummy.mark_hit():
+				kills += 1
+				kill_names.append(dummy.name)
+				if bounces > 0:
+					kills_after_bounce += 1
+			continue
+		if collider is CollisionObject3D and (collider as Node).is_in_group("ricochet") and bounces < RICOCHET_MAX_BOUNCES:
+			var normal := (hit.get("normal") as Vector3).normalized()
+			var bounced := direction.bounce(normal)
+			if bounced.length_squared() < 0.0001 or normal.length_squared() < 0.5:
+				break
+			bounces += 1
+			shot_bounced = true
+			last_bounce_point = hit_pos
+			direction = bounced.normalized()
+			last_bounce_dir = direction
+			exclude.append((collider as CollisionObject3D).get_rid())
+			travelled += leg_origin.distance_to(hit_pos)
+			leg_origin = hit_pos + normal * 0.02
+			continue
+		if collider is CollisionObject3D and (collider as Node).is_in_group("wallbangable") and wallbang_layers < WALLBANG_MAX_LAYERS:
+			wallbang_layers += 1
+			shot_passed_wallbang = true
+			exclude.append((collider as CollisionObject3D).get_rid())
+			continue
+		break
+	last_collider_name = first_name
+	last_shot_kill_names = kill_names
+	last_shot_end = tracer_end
+	var shot_airborne := _clip.state == ClipState.State.AIRBORNE
+	if kills >= 1 and _clip.register_kill_shot(kills):
+		if _pause_shot_window_open(shot_airborne):
+			_tricks.set_airborne(true)
+			if not _tricks.upgrade_pause_to_shot():
+				_tricks.register_pause_shot()
+		if shot_bounced and kills_after_bounce >= 1:
+			_tricks.register_bounce()
+		if shot_passed_wallbang:
+			_tricks.register_wallbang()
+		_tricks.commit_aim_settle(_aim_bonus_for(shot_airborne))
+		_tricks.settle_kill(_clip.kills, _ads, _ads_hold_s)
+		confirmed_hits_serial += 1
+		_kill_downs = kill_names.duplicate()
+		_pending_kill_record = true
+		clip_changed.emit()
+	_show_shot_tracers(camera_origin, tracer_end)
+	# Kick is applied after the ray so it cannot move the shot that just fired.
+	_kick = deg_to_rad(VIEW_KICK_DEG)
+	_apply_camera_pose()
+	return true
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not _booted or get_tree().paused:
+		return
+	if is_frozen():
+		return
+	_refresh_ads()
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		var motion := event as InputEventMouseMotion
+		var sens := FirstTrySettings.live.mouse_sensitivity
+		if _ads:
+			sens *= FirstTrySettings.live.ads_sensitivity_multiplier
+		rotate_y(deg_to_rad(-motion.relative.x * sens))
+		_pitch = clampf(
+			_pitch - deg_to_rad(motion.relative.y * sens),
+			deg_to_rad(-PITCH_LIMIT_DEG),
+			deg_to_rad(PITCH_LIMIT_DEG)
+		)
+		_apply_camera_pose()
+		return
+	if event is InputEventKey and (event as InputEventKey).echo:
+		return
+	if _is_flip_press(event, KEY_E, JOY_BUTTON_DPAD_UP):
+		flip_pressed(true)
+		return
+	if _is_flip_press(event, KEY_C, JOY_BUTTON_DPAD_DOWN):
+		flip_pressed(false)
+		return
+	if _is_flip_press(event, KEY_G, JOY_BUTTON_X):
+		gadget_pressed()
+		return
+	if event.is_action_pressed("fire") and gadget_ready():
+		throw_knife()
+		get_viewport().set_input_as_handled()
+		return
+	if DEV_DROP_KEYS and event.is_action_pressed("drop_1"):
+		teleport_to_drop(1)
+	elif DEV_DROP_KEYS and event.is_action_pressed("drop_2"):
+		teleport_to_drop(2)
+	elif DEV_DROP_KEYS and event.is_action_pressed("drop_3"):
+		teleport_to_drop(3)
+	elif DEV_DROP_KEYS and event.is_action_pressed("drop_4"):
+		teleport_to_drop(4)
+	elif event.is_action_pressed("reset_drop"):
+		teleport_to_drop(_clip.active_drop)
+	elif event.is_action_pressed("swap_weapon") and _accept_swap_press():
+		swap_pressed()
+	elif event.is_action_pressed("inspect_weapon"):
+		inspect_pressed()
+
+
+func _process(_delta: float) -> void:
+	if not _booted or get_tree().paused or is_frozen():
+		return
+	_refresh_ads()
+
+
+func _physics_process(delta: float) -> void:
+	if not _booted or get_tree().paused:
+		return
+	# A kill fired from a test, outside this step, is frozen before the body can move.
+	if _pending_kill_record:
+		_finish_kill_record()
+		return
+	if _replaying:
+		_tick_replay()
+		return
+	if _hit_stop_left > 0.0:
+		_hit_stop_left -= delta
+		if _hit_stop_left <= 0.0:
+			_hit_stop_left = 0.0
+			if can_replay():
+				start_replay()
+		return
+	tick_swap(delta)
+	_tick_flip(delta)
+	_track_yaw(delta)
+	_cooldown = maxf(_cooldown - delta, 0.0)
+	if _kick > 0.0:
+		_kick = move_toward(_kick, 0.0, deg_to_rad(VIEW_KICK_RETURN_DEG) * delta)
+		_apply_camera_pose()
+	if _ads:
+		_ads_hold_s += delta
+	if _fire_latched:
+		if not Input.is_action_pressed("fire"):
+			_fire_latched = false
+	elif Input.is_action_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		fire_sniper()
+		if _pending_kill_record:
+			_finish_kill_record()
+			return
+	_tick_hang(delta)
+	var clip_before := _clip.state
+	_apply_movement(delta)
+	if not is_hanging():
+		_clip.note_floor(is_on_floor())
+	_try_grab_ladder()
+	if _clip.state == ClipState.State.AIRBORNE and clip_before != ClipState.State.AIRBORNE:
+		_air_start_clock = _swap_clock_s
+		_killcam.mark_air_start()
+	if is_flipping() and (_clip.state != ClipState.State.AIRBORNE or _clip.round_over):
+		_clear_flip()
+	if _clip.state == ClipState.State.LANDED and not _clip.round_over:
+		_tricks.clear()
+		_clear_aim_settle()
+		clear_pause_tap()
+	if _clip.state == ClipState.State.LANDED or _clip.round_over:
+		_clear_gadget()
+	_update_tracer(delta)
+	var wiped_out := _clip.state == ClipState.State.LANDED and not _clip.round_over
+	_killcam.push(_capture_killcam_frame(), wiped_out)
+	_kill_downs = PackedStringArray()
+
+
+func killcam_auto_enabled() -> bool:
+	if force_killcam_auto_for_tests:
+		return true
+	var tree := get_tree()
+	return tree != null and get_parent() == tree.current_scene
+
+
+func is_hit_stopping() -> bool:
+	return _hit_stop_left > 0.0
+
+
+func is_replaying() -> bool:
+	return _replaying
+
+
+func is_frozen() -> bool:
+	return is_hit_stopping() or is_replaying()
+
+
+func hit_stop_left() -> float:
+	return _hit_stop_left
+
+
+func cancel_auto_replay() -> void:
+	_hit_stop_left = 0.0
+
+
+func can_replay() -> bool:
+	if not _booted or _replaying or not _clip.round_over:
+		return false
+	if _killcam.is_recording() or _killcam.frame_count() < 1:
+		return false
+	return true
+
+
+func replay_index() -> int:
+	if not _replaying or _replay_frames.is_empty():
+		return _replay_index
+	return clampi(floori(_replay_cursor), 0, _replay_frames.size() - 1)
+
+
+func replay_speed() -> float:
+	if not _replaying:
+		return 1.0
+	return replay_speed_at(_replay_cursor)
+
+
+func replay_speed_at(cursor: float) -> float:
+	if _replay_kill_index < 0:
+		return 1.0
+	var window_start := float(_replay_kill_index - REPLAY_SLOW_BEFORE_FRAMES)
+	var window_end := float(_replay_kill_index + REPLAY_SLOW_AFTER_FRAMES)
+	if cursor >= window_start and cursor < window_end:
+		return REPLAY_SLOW_SPEED
+	return 1.0
+
+
+func replay_kill_reached() -> bool:
+	return _replaying and _replay_kill_index >= 0 and replay_index() >= _replay_kill_index
+
+
+func killcam_frame_count() -> int:
+	return _killcam.frame_count()
+
+
+func killcam_recording() -> bool:
+	return _killcam.is_recording()
+
+
+func killcam_start_index() -> int:
+	return _killcam.start_index()
+
+
+func start_replay() -> bool:
+	if not can_replay():
+		return false
+	_hit_stop_left = 0.0
+	_live_pose = _capture_killcam_frame()
+	_live_pose["velocity"] = velocity
+	_replay_frames = _killcam.ordered()
+	_replay_cursor = float(_killcam.start_index())
+	_replay_index = floori(_replay_cursor)
+	_replay_kill_index = _find_replay_kill_index()
+	_replay_marked_upto = -1
+	_replaying = true
+	_restore_targets()
+	if _replay_index >= 0 and _replay_index < _replay_frames.size():
+		_present_replay_frame(_replay_index)
+		_mark_replay_through(_replay_index)
+	return true
+
+
+func stop_replay() -> void:
+	_hit_stop_left = 0.0
+	if not _replaying:
+		return
+	_replaying = false
+	var played: Array[Dictionary] = []
+	played.append_array(_replay_frames)
+	_replay_frames.clear()
+	_replay_frame = {}
+	_replay_cursor = 0.0
+	_replay_index = 0
+	_replay_kill_index = -1
+	_replay_marked_upto = -1
+	_apply_replay_frame(_live_pose)
+	_replay_frame = {}
+	if _live_pose.has("velocity"):
+		velocity = _live_pose["velocity"]
+	for frame in played:
+		_mark_frame_downs(frame)
+	_live_pose = {}
+	clip_changed.emit()
+
+
+func _finish_kill_record() -> void:
+	_pending_kill_record = false
+	_killcam.push(_capture_killcam_frame(), false)
+	_killcam.mark_kill()
+	_killcam.pad_hold(KillcamRecorder.POST_KILL_FRAMES)
+	_kill_downs = PackedStringArray()
+	if killcam_auto_enabled() and can_replay():
+		_hit_stop_left = HIT_STOP_S
+
+
+func _tick_replay() -> void:
+	if _replay_frames.is_empty():
+		stop_replay()
+		return
+	var last := float(_replay_frames.size() - 1)
+	_replay_cursor += replay_speed_at(_replay_cursor)
+	if _replay_cursor > last:
+		stop_replay()
+		return
+	_replay_index = replay_index()
+	_present_replay_frame(_replay_index)
+	_mark_replay_through(_replay_index)
+
+
+func _find_replay_kill_index() -> int:
+	for index in _replay_frames.size():
+		var frame := _replay_frames[index]
+		if not frame.has("downs"):
+			continue
+		var names: PackedStringArray = frame["downs"]
+		if not names.is_empty():
+			return index
+	return -1
+
+
+func _present_replay_frame(index: int) -> void:
+	if index < 0 or index >= _replay_frames.size():
+		return
+	var frame: Dictionary = _replay_frames[index]
+	_apply_replay_frame(frame)
+	var frac := _replay_cursor - float(index)
+	if frac > 0.0 and index + 1 < _replay_frames.size():
+		_blend_replay_frame(frame, _replay_frames[index + 1], frac)
+	if _replay_kill_index >= 0 and index >= _replay_kill_index:
+		_apply_kill_tracers()
+
+
+func _blend_replay_frame(current: Dictionary, nxt: Dictionary, frac: float) -> void:
+	if current.has("body") and nxt.has("body"):
+		var from_body: Transform3D = current["body"]
+		var to_body: Transform3D = nxt["body"]
+		global_transform = from_body.interpolate_with(to_body, frac)
+	if _camera_pivot != null and current.has("pivot_x") and nxt.has("pivot_x"):
+		_camera_pivot.rotation.x = lerp_angle(float(current["pivot_x"]), float(nxt["pivot_x"]), frac)
+	if _camera != null and current.has("fov") and nxt.has("fov"):
+		_camera.fov = lerpf(float(current["fov"]), float(nxt["fov"]), frac)
+	_blend_recorded_node(_rifle, current, nxt, "rifle", frac)
+	_blend_recorded_node(_pistol, current, nxt, "pistol", frac)
+	if current.has("gadget") and nxt.has("gadget"):
+		_blend_recorded_node(_gadget, current, nxt, "gadget", frac)
+	force_update_transform()
+
+
+func _blend_recorded_node(node: Node3D, current: Dictionary, nxt: Dictionary, key: String, frac: float) -> void:
+	if node == null or not current.has(key) or not nxt.has(key):
+		return
+	var from_xform: Transform3D = current[key]
+	var to_xform: Transform3D = nxt[key]
+	node.transform = from_xform.interpolate_with(to_xform, frac)
+
+
+func _apply_kill_tracers() -> void:
+	if _replay_kill_index < 0 or _replay_kill_index >= _replay_frames.size():
+		return
+	var frame: Dictionary = _replay_frames[_replay_kill_index]
+	if _tracer != null and frame.has("tracer"):
+		_tracer.global_transform = frame["tracer"]
+		_tracer.visible = bool(frame["tracer_on"])
+	if _tracer_bounce != null and frame.has("tracer_b"):
+		_tracer_bounce.global_transform = frame["tracer_b"]
+		_tracer_bounce.visible = bool(frame["tracer_b_on"])
+
+
+func _mark_replay_through(index: int) -> void:
+	var first := _replay_marked_upto + 1
+	for frame_index in range(first, index + 1):
+		if frame_index >= 0 and frame_index < _replay_frames.size():
+			_mark_frame_downs(_replay_frames[frame_index])
+	if index > _replay_marked_upto:
+		_replay_marked_upto = index
+
+
+func _capture_killcam_frame() -> Dictionary:
+	var frame := {
+		"body": global_transform,
+		"pivot_x": _camera_pivot.rotation.x if _camera_pivot != null else 0.0,
+		"fov": _camera.fov if _camera != null else 70.0,
+		"rifle": _rifle.transform if _rifle != null else Transform3D.IDENTITY,
+		"rifle_on": _rifle.visible if _rifle != null else false,
+		"pistol": _pistol.transform if _pistol != null else Transform3D.IDENTITY,
+		"pistol_on": _pistol.visible if _pistol != null else false,
+		"tracer": _tracer.global_transform if _tracer != null else Transform3D.IDENTITY,
+		"tracer_on": _tracer.visible if _tracer != null else false,
+		"tracer_b": _tracer_bounce.global_transform if _tracer_bounce != null else Transform3D.IDENTITY,
+		"tracer_b_on": _tracer_bounce.visible if _tracer_bounce != null else false,
+		"tape_on": false,
+		"chain": "",
+		"math": "",
+		"ads": _ads,
+		"downs": _kill_downs.duplicate(),
+	}
+	if _gadget != null:
+		frame["gadget"] = _gadget.transform
+		frame["gadget_on"] = _gadget.visible
+	# Read the live tape. While a replay is on screen these getters return the frame, so sample tricks directly.
+	if _replaying and _replay_frame.has("tape_on"):
+		frame["tape_on"] = bool(_replay_frame["tape_on"])
+		frame["chain"] = str(_replay_frame["chain"])
+		frame["math"] = str(_replay_frame["math"])
+	else:
+		var landed_wipe := _clip.state == ClipState.State.LANDED and not _clip.round_over
+		if landed_wipe:
+			frame["tape_on"] = false
+		elif _clip.round_over:
+			frame["tape_on"] = _tricks.chain_text() != ""
+		else:
+			frame["tape_on"] = _tricks.has_trick()
+		frame["chain"] = _tricks.chain_text()
+		frame["math"] = _tricks.math_text()
+	return frame
+
+
+func _apply_replay_frame(frame: Dictionary) -> void:
+	if frame.is_empty():
+		return
+	_replay_frame = frame
+	if frame.has("body"):
+		global_transform = frame["body"]
+	if _camera_pivot != null and frame.has("pivot_x"):
+		_camera_pivot.rotation.x = float(frame["pivot_x"])
+	if _camera != null and frame.has("fov"):
+		_camera.fov = float(frame["fov"])
+	_apply_recorded_node(_rifle, frame, "rifle", "rifle_on")
+	_apply_recorded_node(_pistol, frame, "pistol", "pistol_on")
+	_apply_recorded_node(_gadget, frame, "gadget", "gadget_on")
+	if _tracer != null and frame.has("tracer"):
+		_tracer.global_transform = frame["tracer"]
+		_tracer.visible = bool(frame["tracer_on"])
+	if _tracer_bounce != null and frame.has("tracer_b"):
+		_tracer_bounce.global_transform = frame["tracer_b"]
+		_tracer_bounce.visible = bool(frame["tracer_b_on"])
+	force_update_transform()
+
+
+func _apply_recorded_node(node: Node3D, frame: Dictionary, transform_key: String, visible_key: String) -> void:
+	if node == null or not frame.has(transform_key):
+		return
+	node.transform = frame[transform_key]
+	if frame.has(visible_key):
+		node.visible = bool(frame[visible_key])
+
+
+func _mark_frame_downs(frame: Dictionary) -> void:
+	if not frame.has("downs") or get_tree() == null:
+		return
+	var names: PackedStringArray = frame["downs"]
+	if names.is_empty():
+		return
+	for node in get_tree().get_nodes_in_group("targets"):
+		if node is TargetDummy and names.has(node.name):
+			(node as TargetDummy).mark_hit()
+
+
+func flips_unlocked() -> bool:
+	return FLIPS_UNLOCKED
+
+
+func is_flipping() -> bool:
+	return _flip_left > 0.0
+
+
+func flip_offset_degrees() -> float:
+	return rad_to_deg(_flip_offset)
+
+
+func flip_twist_degrees() -> float:
+	return _flip_twist_deg
+
+
+func flip_fire_locked() -> bool:
+	return is_flipping() or _flip_recover_left > 0.0
+
+
+func flip_pressed(front: bool) -> bool:
+	if not flips_unlocked():
+		return false
+	if _clip.state != ClipState.State.AIRBORNE or _clip.round_over:
+		return false
+	if is_flipping():
+		return false
+	if get_tree() != null and get_tree().paused:
+		return false
+	if _ads:
+		return false
+	_flip_front = front
+	_flip_left = FLIP_DURATION_S
+	_flip_offset = 0.0
+	_flip_twist_deg = 0.0
+	_apply_camera_pose()
+	return true
+
+
+func _tick_flip(delta: float) -> void:
+	if _flip_recover_left > 0.0:
+		_flip_recover_left = maxf(_flip_recover_left - delta, 0.0)
+	if not is_flipping():
+		return
+	if _clip.state != ClipState.State.AIRBORNE or _clip.round_over:
+		_clear_flip()
+		return
+	_flip_left -= delta
+	if _flip_left <= 0.0:
+		_finish_flip()
+		return
+	var progress := 1.0 - _flip_left / FLIP_DURATION_S
+	var eased := progress * progress * (3.0 - 2.0 * progress)
+	var sign := -1.0 if _flip_front else 1.0
+	_flip_offset = sign * TAU * eased
+	_apply_camera_pose()
+
+
+func _finish_flip() -> void:
+	var front := _flip_front
+	var twist := _flip_twist_deg
+	_flip_left = 0.0
+	_flip_offset = 0.0
+	_flip_twist_deg = 0.0
+	_apply_camera_pose()
+	_flip_recover_left = FLIP_RECOVER_S
+	_tricks.set_airborne(true)
+	_take_drain_snap()
+	if _tricks.register_flip(front, twist):
+		_commit_trick()
+	clip_changed.emit()
+
+
+func _clear_flip() -> void:
+	_flip_left = 0.0
+	_flip_offset = 0.0
+	_flip_twist_deg = 0.0
+	_flip_recover_left = 0.0
+	_apply_camera_pose()
+
+
+func _is_flip_press(event: InputEvent, keycode: Key, button: JoyButton) -> bool:
+	if not event.is_pressed() or event.is_echo():
+		return false
+	if event is InputEventKey:
+		return (event as InputEventKey).physical_keycode == keycode
+	if event is InputEventJoypadButton:
+		return (event as InputEventJoypadButton).button_index == button
+	return false
+
+
+func is_hanging() -> bool:
+	return _hang_ladder != null
+
+
+func hang_time_left() -> float:
+	return _hang_left
+
+
+func ladder_let_go() -> void:
+	if not is_hanging():
+		return
+	_end_hang("let go")
+
+
+func ladder_lurch() -> bool:
+	if not is_hanging():
+		return false
+	var age := LADDER_HANG_MAX_S - _hang_left
+	if age < LADDER_LURCH_LOCK_S:
+		return false
+	var outward := (_hang_ladder.get_meta("outward") as Vector3).normalized()
+	_tricks.set_airborne(true)
+	_take_drain_snap()
+	if _tricks.upgrade_ladder_to_lurch():
+		_commit_trick()
+	_end_hang("lurch")
+	velocity = outward * LADDER_LURCH_PUSH_MPS + Vector3.UP * LADDER_LURCH_UP_MPS
+	clip_changed.emit()
+	return true
+
+
+func _tick_hang(delta: float) -> void:
+	if not is_hanging():
+		return
+	if _clip.round_over:
+		_end_hang("round over")
+		return
+	if Input.is_action_just_pressed("jump") and ladder_lurch():
+		return
+	_hang_left -= delta
+	if _hang_left <= 0.0:
+		_end_hang("time")
+
+
+func _end_hang(reason: String) -> void:
+	velocity = Vector3.ZERO
+	_hang_ladder = null
+	_hang_left = 0.0
+	ladder_release_reason = reason
+
+
+func _try_grab_ladder() -> void:
+	if is_hanging() or _clip.state != ClipState.State.AIRBORNE or _clip.round_over:
+		return
+	if is_on_floor() or velocity.y > 0.0:
+		return
+	for node in get_tree().get_nodes_in_group("grab_ladder"):
+		if not node is Node3D:
+			continue
+		var ladder := node as Node3D
+		if _used_ladders.has(ladder.name):
+			continue
+		if not _feet_in_grab_zone(ladder):
+			continue
+		_begin_hang(ladder)
+		return
+
+
+func _feet_in_grab_zone(ladder: Node3D) -> bool:
+	var outward := ladder.get_meta("outward") as Vector3
+	var y_min := float(ladder.get_meta("y_min"))
+	var y_max := float(ladder.get_meta("y_max"))
+	var feet := global_position
+	if feet.y < y_min or feet.y > y_max:
+		return false
+	var delta := feet - ladder.global_position
+	var along := delta.dot(outward)
+	if along < -0.3 or along > 1.3:
+		return false
+	var side_axis := Vector3.UP.cross(outward)
+	if side_axis.length_squared() < 0.0001:
+		return false
+	side_axis = side_axis.normalized()
+	return absf(delta.dot(side_axis)) <= 0.9
+
+
+func _begin_hang(ladder: Node3D) -> void:
+	var outward := (ladder.get_meta("outward") as Vector3).normalized()
+	var side_axis := Vector3.UP.cross(outward).normalized()
+	var feet := global_position
+	var side := (feet - ladder.global_position).dot(side_axis)
+	var clamped := clampf(side, -LADDER_SIDE_CLAMP_M, LADDER_SIDE_CLAMP_M)
+	var hang_top := float(ladder.get_meta("hang_top_y"))
+	global_position = ladder.global_position + outward * LADDER_HANG_OFFSET_M + side_axis * clamped
+	global_position.y = minf(feet.y, hang_top)
+	velocity = Vector3.ZERO
+	_hang_ladder = ladder
+	_hang_left = LADDER_HANG_MAX_S
+	_used_ladders.append(ladder.name)
+	ladder_release_reason = ""
+	_tricks.set_airborne(true)
+	_take_drain_snap()
+	if _tricks.register_ladder_stall():
+		_commit_trick()
+	force_update_transform()
+	clip_changed.emit()
+
+
+func _apply_movement(delta: float) -> void:
+	if is_hanging():
+		velocity = Vector3.ZERO
+		return
+	var input_dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var wish := global_transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)
+	wish.y = 0.0
+	if wish.length() > 0.001:
+		wish = wish.normalized()
+	if is_on_floor():
+		var target := wish * WALK_SPEED
+		velocity.x = move_toward(velocity.x, target.x, GROUND_ACCEL * delta)
+		velocity.z = move_toward(velocity.z, target.z, GROUND_ACCEL * delta)
+		if Input.is_action_just_pressed("jump"):
+			velocity.y = JUMP_VELOCITY
+		elif velocity.y < 0.0:
+			velocity.y = 0.0
+	else:
+		velocity.y -= _gravity * delta
+		if wish.length() > 0.001:
+			var target_air := wish * WALK_SPEED
+			velocity.x = move_toward(velocity.x, target_air.x, AIR_ACCEL * delta)
+			velocity.z = move_toward(velocity.z, target_air.z, AIR_ACCEL * delta)
+	move_and_slide()
+
+
+func _begin_one_way(to_pistol: bool) -> void:
+	var origin := swap_dip()
+	var span := SWAP_ONE_WAY_S
+	if _swap_left_s > 0.0 and _swap_span_s > 0.0:
+		span = maxf(_swap_span_s - _swap_left_s, 0.0)
+	_swap_from_dip = origin
+	_swap_to_dip = 1.0 if to_pistol else 0.0
+	_swap_span_s = span
+	_swap_left_s = span
+	if span <= 0.0001:
+		_swap_left_s = 0.0
+		_swap_span_s = 0.0
+		_weapon_pistol = to_pistol
+	_apply_swap_pose()
+
+
+func _refresh_ads() -> void:
+	var held := Input.is_action_pressed("ads") and not get_tree().paused and not _weapon_pistol
+	if held == _ads:
+		return
+	_ads_hold_s = 0.0
+	_ads = held
+	if held:
+		_cancel_inspect()
+	_apply_fov()
+
+
+func _track_yaw(frame_delta: float) -> void:
+	var yaw := rotation.y
+	if not _yaw_seeded:
+		_seed_yaw()
+		return
+	var delta := wrapf(yaw - _last_yaw, -PI, PI)
+	_last_yaw = yaw
+	var spinning := _clip.state == ClipState.State.AIRBORNE and not _clip.round_over
+	_tricks.set_airborne(spinning)
+	if not spinning:
+		_fast_yaw = false
+		return
+	var degrees := rad_to_deg(delta)
+	if is_flipping():
+		_flip_twist_deg += degrees
+	_take_drain_snap()
+	_tricks.add_yaw_degrees(degrees)
+	var switched := _tricks.take_switchback_pulse()
+	var speed := 0.0
+	if frame_delta > 0.0:
+		speed = absf(degrees) / frame_delta
+	var fast := speed + 0.0001 >= TrickTracker.AIM_YAW_DPS
+	if switched or fast:
+		_commit_trick()
+	_apply_yaw_speed(speed)
+	if _draining:
+		_push_drain()
+
+
+func _apply_yaw_speed(deg_per_sec: float) -> void:
+	if deg_per_sec + 0.0001 >= TrickTracker.AIM_YAW_DPS:
+		_had_aim_trick = true
+		_fast_yaw = true
+		_last_trick_clock = _swap_clock_s
+		return
+	if _fast_yaw:
+		_last_trick_clock = _swap_clock_s
+	_fast_yaw = false
+
+
+func _mark_trick_input() -> void:
+	_had_aim_trick = true
+	_last_trick_clock = _swap_clock_s
+
+
+func _clear_aim_settle() -> void:
+	_had_aim_trick = false
+	_fast_yaw = false
+	_last_trick_clock = _swap_clock_s
+	_air_start_clock = _swap_clock_s
+	_shot_hold = false
+	_draining = false
+	_frozen_base_lost = 0.0
+	_frozen_mult_steps = 0
+	_drain_origin_raw = 0.0
+	_drain_origin_shown = 0.0
+	_tricks.set_drain_loss(0.0, 0)
+
+
+func _take_drain_snap() -> void:
+	_snap_loss = _live_base_lost()
+	_snap_steps = _live_mult_steps()
+	_snap_draining = _draining
+
+
+## Trick inputs are fast airborne yaw, a scored Switchback, a scored Y-Y, a scored inspect, or a ladder grab.
+## A pause tap is not a trick input: it does not reset idle, drain, or aim-settle.
+func _commit_trick() -> void:
+	if _snap_draining:
+		_frozen_base_lost = _snap_loss
+		_frozen_mult_steps = _snap_steps
+		_draining = false
+	_shot_hold = false
+	_mark_trick_input()
+	_push_drain()
+
+
+func _hold_drain() -> void:
+	if _draining:
+		_frozen_base_lost = _live_base_lost()
+		_frozen_mult_steps = _live_mult_steps()
+		_draining = false
+	_shot_hold = true
+	_push_drain()
+
+
+func _sync_drain() -> void:
+	var open := _clip.state == ClipState.State.AIRBORNE and not _clip.round_over
+	if _shot_hold or not open:
+		if _draining:
+			_frozen_base_lost = _live_base_lost()
+			_frozen_mult_steps = _live_mult_steps()
+			_draining = false
+		_push_drain()
+		return
+	var idle := idle_air_timer()
+	if idle + 0.0001 < TrickTracker.DEAD_AIR_GRACE_S:
+		if _draining:
+			_frozen_base_lost = _live_base_lost()
+			_frozen_mult_steps = _live_mult_steps()
+			_draining = false
+		_push_drain()
+		return
+	if not _draining:
+		_draining = true
+		_drain_origin_raw = float(_tricks.base_sum())
+		_drain_origin_shown = maxf(0.0, _drain_origin_raw - _frozen_base_lost)
+	_push_drain()
+
+
+func _push_drain() -> void:
+	_tricks.set_drain_loss(_live_base_lost(), _live_mult_steps())
+
+
+func _live_base_lost() -> float:
+	if not _draining:
+		return _frozen_base_lost
+	var drain_t := maxf(0.0, idle_air_timer() - TrickTracker.DEAD_AIR_GRACE_S)
+	var decay := pow(0.5, drain_t / TrickTracker.DRAIN_HALVE_S)
+	var extra := maxf(0.0, float(_tricks.base_sum()) - _drain_origin_raw)
+	var shown := _drain_origin_shown * decay + extra
+	return maxf(0.0, float(_tricks.base_sum()) - shown)
+
+
+func _live_mult_steps() -> int:
+	if not _draining:
+		return _frozen_mult_steps
+	var drain_t := maxf(0.0, idle_air_timer() - TrickTracker.DEAD_AIR_GRACE_S)
+	var added := int(floor((drain_t + 0.0001) / TrickTracker.DRAIN_HALVE_S))
+	return _frozen_mult_steps + added
+
+
+func menu_tap_pressed() -> void:
+	_pause_tap_clock = _swap_clock_s
+	_pause_flash_start = _swap_clock_s
+	_pause_flash_closed = false
+	if _clip.state == ClipState.State.AIRBORNE and not _clip.round_over:
+		_tricks.set_airborne(true)
+		if _tricks.register_pause():
+			clip_changed.emit()
+
+
+func close_pause_flash() -> void:
+	_pause_flash_closed = true
+
+
+func clear_pause_tap() -> void:
+	_pause_tap_clock = -1.0
+	_pause_flash_start = -1.0
+	_pause_flash_closed = true
+
+
+func pause_tap_armed() -> bool:
+	return _pause_tap_clock >= 0.0
+
+
+func pause_tap_age() -> float:
+	if _pause_tap_clock < 0.0:
+		return -1.0
+	return _swap_clock_s - _pause_tap_clock
+
+
+func pause_flash_active() -> bool:
+	if _pause_flash_closed or _pause_flash_start < 0.0:
+		return false
+	return (_swap_clock_s - _pause_flash_start) + 0.0001 < PAUSE_TAP_FLASH_S
+
+
+func _pause_shot_window_open(shot_airborne: bool) -> bool:
+	if not shot_airborne or _pause_tap_clock < 0.0:
+		return false
+	return pause_tap_age() <= TrickTracker.PAUSE_SHOT_WINDOW_S + 0.0001
+
+
+func _aim_bonus_for(shot_airborne: bool) -> float:
+	return TrickTracker.aim_settle_multiplier(_had_aim_trick, shot_airborne, aim_settle_seconds())
+
+
+func _seed_yaw() -> void:
+	_last_yaw = rotation.y
+	_yaw_seeded = true
+
+
+func _tick_inspect(delta: float) -> void:
+	if _inspect_left_s <= 0.0:
+		return
+	_inspect_left_s = maxf(_inspect_left_s - delta, 0.0)
+
+
+func _cancel_inspect() -> void:
+	if _inspect_left_s <= 0.0:
+		return
+	_inspect_left_s = 0.0
+	_apply_swap_pose()
+
+
+func _weapon_dip() -> float:
+	return maxf(swap_dip(), gadget_dip())
+
+
+func _apply_swap_pose() -> void:
+	if _rifle == null:
+		return
+	var dip := _weapon_dip()
+	var look := inspect_dip()
+	_rifle.position = VIEWMODEL_POSITION + Vector3(0.0, -SWAP_DIP_Y_M * dip, 0.0) + INSPECT_POS * look
+	_rifle.rotation_degrees = VIEWMODEL_ROTATION_DEG + Vector3(-SWAP_DIP_PITCH_DEG * dip, 0.0, 0.0) + INSPECT_ROT_DEG * look
+	_apply_rifle_visibility()
+	_apply_pistol_pose(swap_dip())
+	_apply_gadget_pose()
+
+
+func _apply_fov() -> void:
+	if _camera == null:
+		return
+	var base := FirstTrySettings.live.fov
+	if _ads:
+		_camera.fov = ads_fov_for(base)
+	else:
+		_camera.fov = base
+	_apply_rifle_visibility()
+	_apply_pistol_pose(swap_dip())
+	_apply_gadget_pose()
+
+
+func _apply_camera_pose() -> void:
+	if _camera_pivot == null:
+		return
+	_camera_pivot.rotation.x = _pitch - _kick + _flip_offset
+
+
+func _on_settings_changed() -> void:
+	_apply_fov()
+
+
+func _cache_spawns() -> void:
+	_spawns.clear()
+	var points := get_parent().get_node("DropPoints") as Node3D
+	for index in 4:
+		_spawns.append(points.get_node("Spawn_%d" % (index + 1)) as Marker3D)
+
+
+func _restore_targets() -> void:
+	for node in get_tree().get_nodes_in_group("targets"):
+		if node is TargetDummy:
+			(node as TargetDummy).restore()
+
+
+func _capture_mouse() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _show_shot_tracers(from: Vector3, to: Vector3) -> void:
+	if shot_bounced:
+		_place_tracer(_tracer, from, last_bounce_point, true)
+		_place_tracer(_tracer_bounce, last_bounce_point, to, false)
+		_tracer_left = RICOCHET_TRACER_SECONDS
+	else:
+		_place_tracer(_tracer, from, to, true)
+		if _tracer_bounce != null:
+			_tracer_bounce.visible = false
+		_tracer_left = TRACER_SECONDS
+
+
+func _place_tracer(tracer: MeshInstance3D, from: Vector3, to: Vector3, lead_in: bool) -> void:
+	if tracer == null:
+		return
+	var delta := to - from
+	var full := delta.length()
+	if full < 0.05:
+		tracer.visible = false
+		return
+	var start := from
+	# The camera leg starts ahead of the eye so the segment stays a thin line.
+	if lead_in and full > 1.0:
+		start = from + delta * (0.9 / full)
+	var span := to - start
+	var length := span.length()
+	if length < 0.02:
+		tracer.visible = false
+		return
+	tracer.visible = true
+	tracer.global_position = start + span * 0.5
+	var dir := span / length
+	if absf(dir.dot(Vector3.UP)) > 0.98:
+		tracer.look_at(to, Vector3.RIGHT)
+	else:
+		tracer.look_at(to, Vector3.UP)
+	tracer.scale = Vector3(1.0, 1.0, length)
+
+
+func _update_tracer(delta: float) -> void:
+	if _tracer_left <= 0.0:
+		return
+	_tracer_left -= delta
+	if _tracer_left <= 0.0:
+		_tracer.visible = false
+		if _tracer_bounce != null:
+			_tracer_bounce.visible = false
+
+
+func _make_tracer(tracer_name: String, color: Color) -> MeshInstance3D:
+	var tracer := MeshInstance3D.new()
+	tracer.name = tracer_name
+	tracer.top_level = true
+	tracer.visible = false
+	tracer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var box := BoxMesh.new()
+	box.size = Vector3(0.025, 0.025, 1.0)
+	tracer.mesh = box
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = color
+	tracer.material_override = mat
+	return tracer
+
+
+func _build_tracer() -> void:
+	_tracer = _make_tracer("Tracer", Color("#FDE68A"))
+	add_child(_tracer)
+	_tracer_bounce = _make_tracer("TracerBounce", Color("#22D3EE"))
+	add_child(_tracer_bounce)
+
+
+func _build_rifle() -> void:
+	var rifle := Node3D.new()
+	rifle.name = "Rifle"
+	rifle.position = VIEWMODEL_POSITION
+	rifle.rotation_degrees = VIEWMODEL_ROTATION_DEG
+	rifle.scale = Vector3.ONE * VIEWMODEL_SCALE
+	_camera.add_child(rifle)
+	var imported := SNIPER_VIEWMODEL_SCENE.instantiate()
+	var viewmodel := imported.get_node("SniperViewmodel") as Node3D
+	viewmodel.owner = null
+	imported.remove_child(viewmodel)
+	viewmodel.position = Vector3.ZERO
+	viewmodel.rotation = Vector3.ZERO
+	viewmodel.scale = Vector3.ONE
+	rifle.add_child(viewmodel)
+	imported.free()
+	_prepare_viewmodel_meshes(viewmodel)
+	var muzzle := Marker3D.new()
+	muzzle.name = "Muzzle"
+	muzzle.position = MUZZLE_LOCAL
+	rifle.add_child(muzzle)
+	_rifle = rifle
+
+
+func _build_pistol() -> void:
+	var pistol := Node3D.new()
+	pistol.name = "Pistol"
+	pistol.visible = false
+	pistol.scale = Vector3.ONE
+	_camera.add_child(pistol)
+	var imported := PISTOL_VIEWMODEL_SCENE.instantiate()
+	var viewmodel := imported.get_node("PistolViewmodel") as Node3D
+	viewmodel.owner = null
+	imported.remove_child(viewmodel)
+	viewmodel.position = Vector3.ZERO
+	viewmodel.rotation = Vector3.ZERO
+	viewmodel.scale = Vector3.ONE
+	pistol.add_child(viewmodel)
+	imported.free()
+	_prepare_viewmodel_meshes(viewmodel)
+	_pistol = pistol
+	_apply_pistol_pose(0.0)
+
+
+func _build_gadget() -> void:
+	var gadget := Node3D.new()
+	gadget.name = "Gadget"
+	gadget.visible = false
+	_camera.add_child(gadget)
+	var knife := gadget_viewmodel_from(GADGET_VIEWMODEL_PATH)
+	gadget.add_child(knife)
+	_prepare_viewmodel_meshes(knife)
+	_gadget = gadget
+	_apply_gadget_pose()
+
+
+func _apply_gadget_pose() -> void:
+	if _gadget == null:
+		return
+	var dip := gadget_dip()
+	_gadget.position = GADGET_POSITION + Vector3(0.0, -GADGET_HOLSTER_DROP_M * (1.0 - dip), 0.0)
+	_gadget.rotation_degrees = GADGET_ROTATION_DEG
+	_gadget.visible = dip > 0.0 and not _ads and not inspect_running() and not _gadget_spent
+
+
+static func gadget_viewmodel_from(path: String) -> Node3D:
+	if path != "" and ResourceLoader.exists(path):
+		var packed := load(path) as PackedScene
+		if packed != null:
+			var imported := packed.instantiate()
+			var viewmodel := imported.get_node_or_null(GADGET_ROOT_NODE) as Node3D
+			if viewmodel != null:
+				viewmodel.owner = null
+				var parent := viewmodel.get_parent()
+				if parent != null:
+					parent.remove_child(viewmodel)
+				viewmodel.position = Vector3.ZERO
+				viewmodel.rotation = Vector3.ZERO
+				viewmodel.scale = Vector3.ONE
+				imported.free()
+				return viewmodel
+			imported.free()
+	return _greybox_knife()
+
+
+static func _greybox_knife(root_name: String = GADGET_ROOT_NODE, pivot_at_tip: bool = false) -> Node3D:
+	var knife := Node3D.new()
+	knife.name = root_name
+	# The blade tip sits 0.1835 m in front of the grip. A world knife pivots there.
+	var shift := Vector3(0.0, 0.0, 0.1835) if pivot_at_tip else Vector3.ZERO
+	knife.add_child(_knife_box("Knife_Handle", Vector3(0.018, 0.018, 0.085), "#1A1C1E", Vector3(0.0, 0.0, 0.0) + shift))
+	knife.add_child(_knife_box("Knife_Guard", Vector3(0.032, 0.008, 0.006), "#2E343B", Vector3(0.0, 0.0, -0.0455) + shift))
+	knife.add_child(_knife_box("Knife_Blade", Vector3(0.032, 0.006, 0.140), "#8A94A0", Vector3(0.0, 0.0, -0.1135) + shift))
+	return knife
+
+
+static func _knife_box(box_name: String, box_size: Vector3, color_html: String, at: Vector3) -> MeshInstance3D:
+	var mesh_instance := MeshInstance3D.new()
+	mesh_instance.name = box_name
+	mesh_instance.position = at
+	var box := BoxMesh.new()
+	box.size = box_size
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(color_html)
+	box.material = mat
+	mesh_instance.mesh = box
+	return mesh_instance
+
+
+func _apply_rifle_visibility() -> void:
+	if _rifle == null:
+		return
+	_rifle.visible = not _ads and _weapon_dip() < SWAP_RIFLE_HIDE_DIP
+
+
+func _apply_pistol_pose(dip: float) -> void:
+	if _pistol == null:
+		return
+	_pistol.position = PISTOL_POSITION + Vector3(0.0, -PISTOL_HOLSTER_DROP_M * (1.0 - dip), 0.0)
+	_pistol.rotation_degrees = PISTOL_ROTATION_DEG
+	_pistol.visible = dip > 0.0 and not _ads and not inspect_running()
+
+
+func _prepare_viewmodel_meshes(root: Node) -> void:
+	if root is MeshInstance3D:
+		var mesh := root as MeshInstance3D
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if mesh.mesh != null:
+			for surface in mesh.mesh.get_surface_count():
+				var source := mesh.mesh.surface_get_material(surface)
+				if source is BaseMaterial3D:
+					mesh.set_surface_override_material(surface, _viewmodel_material(source))
+	for child in root.get_children():
+		_prepare_viewmodel_meshes(child)
+
+
+func _viewmodel_material(source: Material) -> BaseMaterial3D:
+	# Same colours as the import. Only the viewmodel draw flags change.
+	var mat := (source as BaseMaterial3D).duplicate() as BaseMaterial3D
+	mat.use_fov_override = true
+	mat.fov_override = VIEWMODEL_FOV
+	mat.use_z_clip_scale = true
+	mat.z_clip_scale = VIEWMODEL_Z_CLIP_SCALE
+	# Some scope and lens faces in the glb are wound backwards; without this the scope looks hollow.
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return mat
