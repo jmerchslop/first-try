@@ -35,6 +35,7 @@ const VIEWMODEL_Z_CLIP_SCALE := 0.50
 # Muzzle empty, in the viewmodel's own space. The bore points down local -Z.
 const MUZZLE_LOCAL := Vector3(0.0, 0.092, -0.850)
 const SWAP_ANIM_S := 0.30
+const SWAP_BOUNCE_S := 0.04
 const PISTOL_POSITION := Vector3(0.14, -0.15, -0.52)
 const PISTOL_ROTATION_DEG := Vector3(6.0, 12.0, 0.0)
 const PISTOL_HOLSTER_DROP_M := 0.40
@@ -128,6 +129,10 @@ var _ads_hold_s: float = 0.0
 var _swap_clock_s: float = 0.0
 var _swap_left_s: float = 0.0
 var _swap_first_tap_s: float = -1.0
+var _swap_key_down: bool = false
+var _swap_last_accept_clock: float = -1.0
+var swap_presses_accepted: int = 0
+var swap_presses_dropped: int = 0
 var _inspect_left_s: float = 0.0
 var _hang_ladder: Node3D = null
 var _hang_left: float = 0.0
@@ -436,6 +441,27 @@ func inspect_fire_locked() -> bool:
 	return elapsed + 0.0001 < INSPECT_FIRE_LOCK_S
 
 
+func _accept_swap_press() -> bool:
+	if _swap_key_down:
+		swap_presses_dropped += 1
+		print("[FT16A] ignored a Q press with no release since the last one")
+		return false
+	if _swap_last_accept_clock >= 0.0:
+		var gap := _swap_clock_s - _swap_last_accept_clock
+		if gap + 0.0001 < SWAP_BOUNCE_S:
+			swap_presses_dropped += 1
+			print("[FT16A] ignored a Q press %.3f s after the last one (bounce)" % gap)
+			return false
+	var since := "first Q press"
+	if _swap_last_accept_clock >= 0.0:
+		since = "%.3f s after the last accepted press" % (_swap_clock_s - _swap_last_accept_clock)
+	_swap_key_down = true
+	print("[FT16A] Q press accepted, %s" % since)
+	_swap_last_accept_clock = _swap_clock_s
+	swap_presses_accepted += 1
+	return true
+
+
 func swap_pressed() -> void:
 	if get_tree() != null and get_tree().paused:
 		return
@@ -466,6 +492,8 @@ func tick_swap(delta: float) -> void:
 	var was_running := _swap_left_s > 0.0
 	var inspect_was := _inspect_left_s > 0.0
 	_swap_clock_s += delta
+	if _swap_key_down and not Input.is_action_pressed("swap_weapon"):
+		_swap_key_down = false
 	_swap_left_s = maxf(_swap_left_s - delta, 0.0)
 	if was_running and _swap_left_s <= 0.0:
 		_swap_first_tap_s = -1.0
@@ -817,7 +845,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		teleport_to_drop(4)
 	elif event.is_action_pressed("reset_drop"):
 		teleport_to_drop(_clip.active_drop)
-	elif event.is_action_pressed("swap_weapon"):
+	elif event.is_action_pressed("swap_weapon") and _accept_swap_press():
 		swap_pressed()
 	elif event.is_action_pressed("inspect_weapon"):
 		inspect_pressed()
