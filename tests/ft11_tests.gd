@@ -77,7 +77,8 @@ func _test_swap_timing() -> void:
 	var pistol := _pistol()
 	_expect(pistol.visible and pistol.position.is_equal_approx(PlayerController.PISTOL_POSITION), "FT11 at 0.15s the pistol is up at PISTOL_POSITION")
 	_player.tick_swap(0.16)
-	_expect(not pistol.visible and _rifle_seated(), "FT11 at 0.31s the pistol is hidden and the rifle is seated")
+	_expect(pistol.visible and not _rifle().visible, "FT11 at 0.31s the pistol stays out")
+	_player.teleport_to_drop(1)
 	_player.swap_pressed()
 	_player.tick_swap(0.05)
 	var dropped := pistol.position.y - PlayerController.PISTOL_POSITION.y
@@ -106,7 +107,8 @@ func _test_fire_lock_and_kill() -> void:
 	_player.swap_pressed()
 	_player.tick_swap(0.15)
 	_expect(_pistol().visible and not _player.fire_sniper() and _player.clip_shots() == shots, "FT11 a shot while the pistol is up does not fire")
-	_player.tick_swap(0.20)
+	_player.swap_pressed()
+	_player.tick_swap(0.15)
 	var target := _arena.get_node("Targets/Target_1") as TargetDummy
 	_player.aim_at_world(target.aim_point())
 	_expect(_player.fire_sniper() and target.is_down() and _player.likes() > 0, "FT11 a kill after the swap still pays")
@@ -114,12 +116,13 @@ func _test_fire_lock_and_kill() -> void:
 
 func _test_ads() -> void:
 	await _ready_drop(1)
+	_player.teleport_to_drop(1)
 	_player.swap_pressed()
 	_player.tick_swap(0.15)
 	_player.set_ads_held(true)
-	_expect(not _pistol().visible, "FT11 ADS hides the pistol at once")
+	_expect(_pistol().visible and not _player.is_ads(), "FT11 ADS does nothing while the pistol is out")
 	_player.set_ads_held(false)
-	_player.tick_swap(0.20)
+	_player.teleport_to_drop(1)
 	_player.set_ads_held(true)
 	_player.swap_pressed()
 	_expect(not _pistol().visible and not _player.swap_locked(), "FT11 Q while ADS shows no pistol")

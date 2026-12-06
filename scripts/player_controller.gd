@@ -35,6 +35,7 @@ const VIEWMODEL_Z_CLIP_SCALE := 0.50
 # Muzzle empty, in the viewmodel's own space. The bore points down local -Z.
 const MUZZLE_LOCAL := Vector3(0.0, 0.092, -0.850)
 const SWAP_ANIM_S := 0.30
+const SWAP_ONE_WAY_S := 0.15
 const SWAP_BOUNCE_S := 0.04
 const PISTOL_POSITION := Vector3(0.14, -0.15, -0.52)
 const PISTOL_ROTATION_DEG := Vector3(6.0, 12.0, 0.0)
@@ -129,6 +130,11 @@ var _ads_hold_s: float = 0.0
 var _swap_clock_s: float = 0.0
 var _swap_left_s: float = 0.0
 var _swap_first_tap_s: float = -1.0
+var _weapon_pistol := false
+var _swap_from_dip := 0.0
+var _swap_to_dip := 0.0
+var _swap_span_s := 0.0
+var _yy_arm_clock := -1.0
 var _swap_key_down: bool = false
 var _swap_last_accept_clock: float = -1.0
 var swap_presses_accepted: int = 0
@@ -246,6 +252,8 @@ func is_ads() -> bool:
 
 
 func set_ads_held(held: bool) -> void:
+	if held and _weapon_pistol:
+		return
 	if held != _ads:
 		_ads_hold_s = 0.0
 	_ads = held
@@ -272,7 +280,7 @@ func inspect_pressed() -> void:
 		return
 	if gadget_out():
 		return
-	if _ads or _inspect_left_s > 0.0 or _swap_left_s > 0.0:
+	if _ads or _inspect_left_s > 0.0 or _swap_left_s > 0.0 or _weapon_pistol:
 		return
 	if _clip.round_over or _clip.state == ClipState.State.LANDED:
 		return
@@ -374,7 +382,7 @@ func _free_thrown_knife() -> void:
 func gadget_pressed() -> void:
 	if not _booted or (get_tree() != null and get_tree().paused):
 		return
-	if _ads or inspect_running() or _swap_left_s > 0.0 or is_flipping():
+	if _ads or inspect_running() or _swap_left_s > 0.0 or _weapon_pistol or is_flipping():
 		return
 	if _clip.state == ClipState.State.LANDED or _clip.round_over:
 		return
@@ -471,21 +479,23 @@ func swap_pressed() -> void:
 		return
 	if _ads or _clip.state == ClipState.State.LANDED or _clip.round_over:
 		return
-	var in_window := _swap_left_s > 0.0 and _swap_first_tap_s >= 0.0 and _swap_clock_s - _swap_first_tap_s <= TrickTracker.YY_WINDOW_S + 0.0001
-	if in_window:
-		_swap_first_tap_s = -1.0
-		var airborne := _clip.state == ClipState.State.AIRBORNE and not _clip.round_over
-		_tricks.set_airborne(airborne)
-		if airborne:
-			_take_drain_snap()
-			if _tricks.register_yy():
-				_commit_trick()
-		return
+	var to_pistol := not _weapon_pistol
 	if _swap_left_s > 0.0:
-		return
-	_swap_left_s = SWAP_ANIM_S
+		to_pistol = _swap_to_dip < 0.5
+	var airborne := _clip.state == ClipState.State.AIRBORNE and not _clip.round_over
+	var closing := not to_pistol and _yy_arm_clock >= 0.0 and _swap_clock_s - _yy_arm_clock <= TrickTracker.YY_WINDOW_S + 0.0001
+	if to_pistol:
+		_yy_arm_clock = _swap_clock_s
+	else:
+		_yy_arm_clock = -1.0
+		if closing:
+			_tricks.set_airborne(airborne)
+			if airborne:
+				_take_drain_snap()
+				if _tricks.register_yy():
+					_commit_trick()
 	_swap_first_tap_s = _swap_clock_s
-	_apply_swap_pose()
+	_begin_one_way(to_pistol)
 
 
 func tick_swap(delta: float) -> void:
@@ -496,7 +506,12 @@ func tick_swap(delta: float) -> void:
 		_swap_key_down = false
 	_swap_left_s = maxf(_swap_left_s - delta, 0.0)
 	if was_running and _swap_left_s <= 0.0:
+		_weapon_pistol = _swap_to_dip > 0.5
+		_swap_span_s = 0.0
 		_swap_first_tap_s = -1.0
+		if _weapon_pistol and _ads:
+			_ads = false
+			_ads_hold_s = 0.0
 	_tick_inspect(delta)
 	var gadget_was := gadget_out()
 	_tick_gadget(delta)
@@ -576,10 +591,10 @@ func swap_locked() -> bool:
 
 
 func swap_dip() -> float:
-	if _swap_left_s <= 0.0:
-		return 0.0
-	var progress := 1.0 - _swap_left_s / SWAP_ANIM_S
-	return sin(PI * progress)
+	if _swap_left_s <= 0.0 or _swap_span_s <= 0.0:
+		return 1.0 if _weapon_pistol else 0.0
+	var along := clampf(1.0 - _swap_left_s / _swap_span_s, 0.0, 1.0)
+	return lerpf(_swap_from_dip, _swap_to_dip, sin(PI * 0.5 * along))
 
 
 func set_scope_for_test(held: bool, hold_s: float) -> void:
@@ -644,6 +659,11 @@ func teleport_to_drop(index: int) -> void:
 	_ads_hold_s = 0.0
 	_swap_left_s = 0.0
 	_swap_first_tap_s = -1.0
+	_weapon_pistol = false
+	_swap_from_dip = 0.0
+	_swap_to_dip = 0.0
+	_swap_span_s = 0.0
+	_yy_arm_clock = -1.0
 	_inspect_left_s = 0.0
 	clear_pause_tap()
 	_apply_swap_pose()
@@ -696,7 +716,7 @@ func fire_sniper() -> bool:
 		return false
 	if _cooldown > 0.0:
 		return false
-	if _swap_left_s > 0.0:
+	if _swap_left_s > 0.0 or _weapon_pistol:
 		return false
 	if inspect_fire_locked():
 		return false
@@ -1427,8 +1447,24 @@ func _apply_movement(delta: float) -> void:
 	move_and_slide()
 
 
+func _begin_one_way(to_pistol: bool) -> void:
+	var origin := swap_dip()
+	var span := SWAP_ONE_WAY_S
+	if _swap_left_s > 0.0 and _swap_span_s > 0.0:
+		span = maxf(_swap_span_s - _swap_left_s, 0.0)
+	_swap_from_dip = origin
+	_swap_to_dip = 1.0 if to_pistol else 0.0
+	_swap_span_s = span
+	_swap_left_s = span
+	if span <= 0.0001:
+		_swap_left_s = 0.0
+		_swap_span_s = 0.0
+		_weapon_pistol = to_pistol
+	_apply_swap_pose()
+
+
 func _refresh_ads() -> void:
-	var held := Input.is_action_pressed("ads") and not get_tree().paused
+	var held := Input.is_action_pressed("ads") and not get_tree().paused and not _weapon_pistol
 	if held == _ads:
 		return
 	_ads_hold_s = 0.0

@@ -127,7 +127,7 @@ func _test_four_taps() -> void:
 		_q(false)
 		for _frame in 4:
 			await physics_frame
-	_expect(_player.tape_chain_text() == "Y-Y", "FT16A four quick taps still read exactly Y-Y")
+	_expect(_player.tape_chain_text() == "Y-Y + Y-Y", "FT16A four quick taps pay two Y-Ys")
 
 
 func _test_direct_calls() -> void:
@@ -145,10 +145,13 @@ func _test_kills() -> void:
 	await _fresh_air()
 	_q(true)
 	_q(false)
-	await _wait_until_fire()
+	for _i in 20:
+		await physics_frame
+	var shots := _player.clip_shots()
+	var held := _player.get_node("CameraPivot/Camera3D/Pistol") as Node3D
 	_player.aim_at_world((_arena.get_node("Targets/Target_1") as TargetDummy).aim_point())
 	var fired := _player.fire_sniper()
-	_expect(fired and _player.tape_chain_text() == "NO-SCOPE", "FT16A one press then a no-scope reads NO-SCOPE")
+	_expect(not fired and _player.clip_shots() == shots and held.visible and _player.tape_chain_text() == "", "FT16A one press leaves the pistol out and does not fire")
 	await _fresh_air()
 	_q(true)
 	for _i in 2:
@@ -158,7 +161,8 @@ func _test_kills() -> void:
 		await physics_frame
 	_q(true)
 	_q(false)
-	await _wait_until_fire()
+	for _i in 12:
+		await physics_frame
 	_player.aim_at_world((_arena.get_node("Targets/Target_1") as TargetDummy).aim_point())
 	fired = _player.fire_sniper()
 	_expect(fired and _player.tape_chain_text() == "Y-Y + NO-SCOPE", "FT16A a real double tap then a no-scope reads Y-Y + NO-SCOPE")
@@ -181,13 +185,6 @@ func _fresh_air() -> void:
 	await physics_frame
 	_player.swap_presses_accepted = 0
 	_player.swap_presses_dropped = 0
-
-
-func _wait_until_fire() -> void:
-	var guard := 0
-	while _player.swap_locked() and guard < 40:
-		await physics_frame
-		guard += 1
 
 
 func _q(down: bool, echo := false) -> void:

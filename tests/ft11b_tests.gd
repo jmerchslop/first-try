@@ -66,10 +66,11 @@ func _test_handover_and_peak() -> void:
 	_expect(rifle_on_screen == 0, "FT11B no rifle vertex is inside the viewmodel frustum (%d)" % rifle_on_screen)
 	_expect(pistol_on_screen > 0, "FT11B the pistol has a vertex on screen (%d)" % pistol_on_screen)
 	_player.tick_swap(0.15)
-	_expect(rifle.visible and _rifle_seated() and not _pistol().visible, "FT11B at 0.30s the rifle is seated and the pistol is hidden")
+	_expect(not rifle.visible and not _rifle_seated() and _pistol().visible, "FT11B at 0.30s the pistol stays out")
 
 
 func _test_ads() -> void:
+	_player.teleport_to_drop(1)
 	_player.swap_pressed()
 	_player.tick_swap(0.05)
 	_player.set_ads_held(true)
