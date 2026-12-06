@@ -52,6 +52,9 @@ const GADGET_VIEWMODEL_PATH := "res://assets/models/gadgets/throwing_knife_viewm
 const GADGET_ROOT_NODE := "KnifeViewmodel"
 const GADGET_THROW_LOCK_S := 0.45
 const HIT_STOP_S := 0.50
+const REPLAY_SLOW_SPEED := 0.25
+const REPLAY_SLOW_BEFORE_FRAMES := 15
+const REPLAY_SLOW_AFTER_FRAMES := 30
 
 static var force_killcam_auto_for_tests := false
 const INSPECT_ANIM_S := 0.60
@@ -111,6 +114,9 @@ var _hit_stop_left := 0.0
 var _replaying := false
 var _replay_frames: Array[Dictionary] = []
 var _replay_index := 0
+var _replay_cursor := 0.0
+var _replay_kill_index := -1
+var _replay_marked_upto := -1
 var _replay_frame: Dictionary = {}
 var _live_pose: Dictionary = {}
 var _pending_kill_record := false
@@ -916,7 +922,29 @@ func can_replay() -> bool:
 
 
 func replay_index() -> int:
-	return _replay_index
+	if not _replaying or _replay_frames.is_empty():
+		return _replay_index
+	return clampi(floori(_replay_cursor), 0, _replay_frames.size() - 1)
+
+
+func replay_speed() -> float:
+	if not _replaying:
+		return 1.0
+	return replay_speed_at(_replay_cursor)
+
+
+func replay_speed_at(cursor: float) -> float:
+	if _replay_kill_index < 0:
+		return 1.0
+	var window_start := float(_replay_kill_index - REPLAY_SLOW_BEFORE_FRAMES)
+	var window_end := float(_replay_kill_index + REPLAY_SLOW_AFTER_FRAMES)
+	if cursor >= window_start and cursor < window_end:
+		return REPLAY_SLOW_SPEED
+	return 1.0
+
+
+func replay_kill_reached() -> bool:
+	return _replaying and _replay_kill_index >= 0 and replay_index() >= _replay_kill_index
 
 
 func killcam_frame_count() -> int:
@@ -938,11 +966,15 @@ func start_replay() -> bool:
 	_live_pose = _capture_killcam_frame()
 	_live_pose["velocity"] = velocity
 	_replay_frames = _killcam.ordered()
-	_replay_index = _killcam.start_index()
+	_replay_cursor = float(_killcam.start_index())
+	_replay_index = floori(_replay_cursor)
+	_replay_kill_index = _find_replay_kill_index()
+	_replay_marked_upto = -1
 	_replaying = true
 	_restore_targets()
 	if _replay_index >= 0 and _replay_index < _replay_frames.size():
-		_apply_replay_frame(_replay_frames[_replay_index])
+		_present_replay_frame(_replay_index)
+		_mark_replay_through(_replay_index)
 	return true
 
 
@@ -955,6 +987,10 @@ func stop_replay() -> void:
 	played.append_array(_replay_frames)
 	_replay_frames.clear()
 	_replay_frame = {}
+	_replay_cursor = 0.0
+	_replay_index = 0
+	_replay_kill_index = -1
+	_replay_marked_upto = -1
 	_apply_replay_frame(_live_pose)
 	_replay_frame = {}
 	if _live_pose.has("velocity"):
@@ -976,11 +1012,85 @@ func _finish_kill_record() -> void:
 
 
 func _tick_replay() -> void:
-	_replay_index += 1
-	if _replay_index >= _replay_frames.size():
+	if _replay_frames.is_empty():
 		stop_replay()
 		return
-	_apply_replay_frame(_replay_frames[_replay_index])
+	var last := float(_replay_frames.size() - 1)
+	_replay_cursor += replay_speed_at(_replay_cursor)
+	if _replay_cursor > last:
+		stop_replay()
+		return
+	_replay_index = replay_index()
+	_present_replay_frame(_replay_index)
+	_mark_replay_through(_replay_index)
+
+
+func _find_replay_kill_index() -> int:
+	for index in _replay_frames.size():
+		var frame := _replay_frames[index]
+		if not frame.has("downs"):
+			continue
+		var names: PackedStringArray = frame["downs"]
+		if not names.is_empty():
+			return index
+	return -1
+
+
+func _present_replay_frame(index: int) -> void:
+	if index < 0 or index >= _replay_frames.size():
+		return
+	var frame: Dictionary = _replay_frames[index]
+	_apply_replay_frame(frame)
+	var frac := _replay_cursor - float(index)
+	if frac > 0.0 and index + 1 < _replay_frames.size():
+		_blend_replay_frame(frame, _replay_frames[index + 1], frac)
+	if _replay_kill_index >= 0 and index >= _replay_kill_index:
+		_apply_kill_tracers()
+
+
+func _blend_replay_frame(current: Dictionary, nxt: Dictionary, frac: float) -> void:
+	if current.has("body") and nxt.has("body"):
+		var from_body: Transform3D = current["body"]
+		var to_body: Transform3D = nxt["body"]
+		global_transform = from_body.interpolate_with(to_body, frac)
+	if _camera_pivot != null and current.has("pivot_x") and nxt.has("pivot_x"):
+		_camera_pivot.rotation.x = lerp_angle(float(current["pivot_x"]), float(nxt["pivot_x"]), frac)
+	if _camera != null and current.has("fov") and nxt.has("fov"):
+		_camera.fov = lerpf(float(current["fov"]), float(nxt["fov"]), frac)
+	_blend_recorded_node(_rifle, current, nxt, "rifle", frac)
+	_blend_recorded_node(_pistol, current, nxt, "pistol", frac)
+	if current.has("gadget") and nxt.has("gadget"):
+		_blend_recorded_node(_gadget, current, nxt, "gadget", frac)
+	force_update_transform()
+
+
+func _blend_recorded_node(node: Node3D, current: Dictionary, nxt: Dictionary, key: String, frac: float) -> void:
+	if node == null or not current.has(key) or not nxt.has(key):
+		return
+	var from_xform: Transform3D = current[key]
+	var to_xform: Transform3D = nxt[key]
+	node.transform = from_xform.interpolate_with(to_xform, frac)
+
+
+func _apply_kill_tracers() -> void:
+	if _replay_kill_index < 0 or _replay_kill_index >= _replay_frames.size():
+		return
+	var frame: Dictionary = _replay_frames[_replay_kill_index]
+	if _tracer != null and frame.has("tracer"):
+		_tracer.global_transform = frame["tracer"]
+		_tracer.visible = bool(frame["tracer_on"])
+	if _tracer_bounce != null and frame.has("tracer_b"):
+		_tracer_bounce.global_transform = frame["tracer_b"]
+		_tracer_bounce.visible = bool(frame["tracer_b_on"])
+
+
+func _mark_replay_through(index: int) -> void:
+	var first := _replay_marked_upto + 1
+	for frame_index in range(first, index + 1):
+		if frame_index >= 0 and frame_index < _replay_frames.size():
+			_mark_frame_downs(_replay_frames[frame_index])
+	if index > _replay_marked_upto:
+		_replay_marked_upto = index
 
 
 func _capture_killcam_frame() -> Dictionary:
@@ -1042,7 +1152,6 @@ func _apply_replay_frame(frame: Dictionary) -> void:
 	if _tracer_bounce != null and frame.has("tracer_b"):
 		_tracer_bounce.global_transform = frame["tracer_b"]
 		_tracer_bounce.visible = bool(frame["tracer_b_on"])
-	_mark_frame_downs(frame)
 	force_update_transform()
 
 

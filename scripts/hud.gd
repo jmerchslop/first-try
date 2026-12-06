@@ -46,6 +46,15 @@ var _play_column: VBoxContainer
 var _replay_tag: VBoxContainer
 var _replay_title: Label
 var _replay_hint: Label
+var _replay_badge: Label
+var _letterbox: Control
+var _pop: Label
+var _kill_flash: ColorRect
+var _pop_age := -1.0
+var _pop_count := 0
+var _pop_last := ""
+var _flash_pending := true
+var _flash_left := -1.0
 var _watch_button: Button
 var _tape: VBoxContainer
 var _tape_chain: Label
@@ -72,6 +81,7 @@ func _ready() -> void:
 		_player.clip_changed.connect(_refresh_banner)
 		_player.clip_changed.connect(_refresh_tape)
 	_ensure_picker()
+	_build_killcam_overlay()
 	_refresh_banner()
 	_refresh_tape()
 
@@ -142,6 +152,28 @@ func replay_title() -> String:
 
 func replay_hint() -> String:
 	return _replay_hint.text if _replay_hint != null else ""
+
+
+func letterbox_visible() -> bool:
+	return _letterbox != null and _letterbox.visible
+
+
+func badge_visible() -> bool:
+	return _replay_badge != null and _replay_badge.visible
+
+
+func pop_text() -> String:
+	if _pop == null or not _pop.visible:
+		return ""
+	return _pop.text
+
+
+func pop_visible() -> bool:
+	return _pop != null and _pop.visible
+
+
+func flash_visible() -> bool:
+	return _kill_flash != null and _kill_flash.visible
 
 
 func watch_replay_button() -> Button:
@@ -222,12 +254,166 @@ func _build_replay_tag() -> void:
 	_replay_title = _label(48)
 	_replay_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_replay_title.add_theme_color_override("font_color", Color("#F43F5E"))
-	_replay_title.text = "● REPLAY"
+	_replay_title.text = "● KILLCAM"
 	_replay_tag.add_child(_replay_title)
 	_replay_hint = _label(20)
 	_replay_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_replay_hint.text = "K / SPACE / ESC  SKIP     R RETRY"
 	_replay_tag.add_child(_replay_hint)
+	_replay_badge = _label(36)
+	_replay_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_replay_badge.add_theme_color_override("font_color", Color("#FDE68A"))
+	_replay_badge.text = "0.25x"
+	_replay_badge.visible = false
+	_replay_tag.add_child(_replay_badge)
+	_replay_tag.offset_bottom = 220.0
+
+
+func _build_killcam_overlay() -> void:
+	_letterbox = Control.new()
+	_letterbox.name = "Letterbox"
+	_letterbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_letterbox.visible = false
+	_fill(_letterbox)
+	add_child(_letterbox)
+	_letterbox.add_child(_letter_bar(0.0, 0.09))
+	_letterbox.add_child(_letter_bar(0.91, 1.0))
+	_pop = _label(64)
+	_pop.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pop.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_pop.add_theme_color_override("font_color", Color("#FDE68A"))
+	_pop.set_anchors_preset(Control.PRESET_CENTER)
+	_pop.offset_left = -500.0
+	_pop.offset_right = 500.0
+	_pop.offset_top = -220.0
+	_pop.offset_bottom = -130.0
+	_pop.pivot_offset = Vector2(500.0, 45.0)
+	_pop.visible = false
+	add_child(_pop)
+	_kill_flash = ColorRect.new()
+	_kill_flash.name = "KillFlash"
+	_kill_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_kill_flash.color = Color(1, 1, 1, 0.6)
+	_kill_flash.visible = false
+	_fill(_kill_flash)
+	add_child(_kill_flash)
+	move_child(_letterbox, 0)
+
+
+func _letter_bar(top: float, bottom: float) -> ColorRect:
+	var bar := ColorRect.new()
+	bar.color = Color(0, 0, 0, 1)
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.anchor_left = 0.0
+	bar.anchor_right = 1.0
+	bar.anchor_top = top
+	bar.anchor_bottom = bottom
+	bar.offset_left = 0.0
+	bar.offset_top = 0.0
+	bar.offset_right = 0.0
+	bar.offset_bottom = 0.0
+	return bar
+
+
+func _sync_killcam(delta: float, playing: bool) -> void:
+	if _letterbox != null:
+		_letterbox.visible = playing
+	var slow := playing and _player != null and _player.replay_speed() < 1.0
+	if _replay_badge != null:
+		_replay_badge.visible = slow
+	if not playing:
+		_reset_killcam_fx()
+		return
+	_sync_pop(delta)
+	_sync_flash(delta)
+
+
+func _reset_killcam_fx() -> void:
+	_pop_age = -1.0
+	_pop_count = 0
+	_pop_last = ""
+	_flash_pending = true
+	_flash_left = -1.0
+	if _pop != null:
+		_pop.visible = false
+		_pop.scale = Vector2.ONE
+		_pop.modulate.a = 1.0
+	if _kill_flash != null:
+		_kill_flash.visible = false
+
+
+func _sync_pop(delta: float) -> void:
+	if _pop == null or _player == null:
+		return
+	var parts := _chain_parts(_player.tape_chain_text())
+	var newest := parts[parts.size() - 1] if not parts.is_empty() else ""
+	var fresh := parts.size() > _pop_count or (newest != "" and newest != _pop_last)
+	var just_started := false
+	if fresh and newest != "":
+		_pop_age = 0.0
+		_pop.text = newest
+		_pop.visible = true
+		_pop.modulate.a = 1.0
+		_pop.scale = Vector2(1.35, 1.35)
+		just_started = true
+	_pop_count = parts.size()
+	_pop_last = newest
+	if _pop_age < 0.0:
+		return
+	if not just_started:
+		_pop_age += delta
+	_apply_pop_pose()
+
+
+func _chain_parts(chain: String) -> PackedStringArray:
+	var parts := PackedStringArray()
+	if chain.strip_edges() == "":
+		return parts
+	for piece in chain.split(" + "):
+		parts.append(piece)
+	return parts
+
+
+func _apply_pop_pose() -> void:
+	const POP_IN_S := 0.20
+	const POP_HOLD_S := 0.70
+	const POP_FADE_S := 0.25
+	if _pop_age >= POP_IN_S + POP_HOLD_S + POP_FADE_S:
+		_pop.visible = false
+		_pop_age = -1.0
+		return
+	_pop.visible = true
+	if _pop_age < POP_IN_S:
+		var scale := lerpf(1.35, 1.0, _pop_age / POP_IN_S)
+		_pop.scale = Vector2(scale, scale)
+		_pop.modulate.a = 1.0
+	elif _pop_age < POP_IN_S + POP_HOLD_S:
+		_pop.scale = Vector2.ONE
+		_pop.modulate.a = 1.0
+	else:
+		var faded := (_pop_age - POP_IN_S - POP_HOLD_S) / POP_FADE_S
+		_pop.scale = Vector2.ONE
+		_pop.modulate.a = 1.0 - faded
+
+
+func _sync_flash(delta: float) -> void:
+	if _kill_flash == null or _player == null:
+		return
+	if _flash_pending and _player.replay_kill_reached():
+		_flash_pending = false
+		_flash_left = 0.12
+		_kill_flash.visible = true
+		_kill_flash.color = Color(1, 1, 1, 0.6)
+		return
+	if _flash_left < 0.0:
+		return
+	_flash_left -= delta
+	if _flash_left <= 0.0:
+		_flash_left = -1.0
+		_kill_flash.visible = false
+		return
+	_kill_flash.visible = true
+	_kill_flash.color = Color(1, 1, 1, _flash_left / 0.12 * 0.6)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -281,6 +467,7 @@ func _process(delta: float) -> void:
 		_play_column.visible = not showing_replay
 	if _replay_tag != null:
 		_replay_tag.visible = showing_replay
+	_sync_killcam(delta, showing_replay)
 	if _watch_button != null:
 		_watch_button.disabled = not _player.can_replay()
 	_scope.visible = _player.is_ads() and not get_tree().paused
