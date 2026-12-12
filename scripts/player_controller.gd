@@ -32,6 +32,13 @@ const VIEWMODEL_SCALE := 1.0
 const VIEWMODEL_FOV := 50.0
 # Pulls the gun's depth toward the camera so walls never cut through it.
 const VIEWMODEL_Z_CLIP_SCALE := 0.50
+const PLAYER_BODY_PATH := "res://assets/models/characters/player_body.glb"
+const PLAYER_ARMS_PATH := "res://assets/models/characters/player_arms_viewmodel.glb"
+const PLAYER_BODY_ROOT_NODE := "PlayerBody"
+const PLAYER_ARMS_ROOT_NODE := "PlayerArms"
+const PLAYER_ARMS_ANCHOR_NODE := "GunAnchor_Sniper"
+# Must stay zero. A downward nudge pulls the gloves off the handguard and the grip.
+const PLAYER_ARMS_OFFSET := Vector3.ZERO
 # Muzzle empty, in the viewmodel's own space. The bore points down local -Z.
 const MUZZLE_LOCAL := Vector3(0.0, 0.092, -0.850)
 const SWAP_ANIM_S := 0.30
@@ -102,6 +109,8 @@ var _tracer_left: float = 0.0
 var _ads: bool = false
 var _booted: bool = false
 var _rifle: Node3D
+var _arms: Node3D
+var _body: Node3D
 var _pistol: Node3D
 var _gadget: Node3D
 var _gadget_state := "NONE"
@@ -189,6 +198,8 @@ func _ready() -> void:
 	_camera = get_node("CameraPivot/Camera3D") as Camera3D
 	_gravity = float(ProjectSettings.get_setting("physics/3d/default_gravity"))
 	_build_rifle()
+	_build_arms()
+	_build_body()
 	_build_pistol()
 	_build_gadget()
 	_build_tracer()
@@ -1832,6 +1843,108 @@ func _build_rifle() -> void:
 	muzzle.position = MUZZLE_LOCAL
 	rifle.add_child(muzzle)
 	_rifle = rifle
+
+
+# The arms are tied to the Rifle node on purpose, so they dip, hide and inspect with the rifle.
+func _build_arms() -> void:
+	if _rifle == null:
+		return
+	var arms := player_arms_from(PLAYER_ARMS_PATH)
+	if arms == null:
+		return
+	arms.name = "PlayerArms"
+	arms.position += PLAYER_ARMS_OFFSET
+	_rifle.add_child(arms)
+	_prepare_viewmodel_meshes(arms)
+	_arms = arms
+
+
+func _build_body() -> void:
+	var body := player_body_from(PLAYER_BODY_PATH)
+	body.name = "PlayerBodyShadow"
+	body.position = Vector3.ZERO
+	add_child(body)
+	_set_shadow_only(body)
+	_body = body
+
+
+func player_arms_node() -> Node3D:
+	return _arms
+
+
+func player_body_node() -> Node3D:
+	return _body
+
+
+static func player_arms_from(path: String) -> Node3D:
+	if path == "" or not ResourceLoader.exists(path):
+		return null
+	var packed := load(path) as PackedScene
+	if packed == null:
+		return null
+	var imported := packed.instantiate()
+	var arms := imported.get_node_or_null(PLAYER_ARMS_ROOT_NODE) as Node3D
+	if arms == null and imported.name == PLAYER_ARMS_ROOT_NODE and imported is Node3D:
+		arms = imported
+	if arms == null:
+		imported.free()
+		return null
+	var anchor := arms.get_node_or_null(PLAYER_ARMS_ANCHOR_NODE) as Node3D
+	var anchor_xform := Transform3D.IDENTITY
+	if anchor != null:
+		anchor_xform = anchor.transform
+		anchor.free()
+	if arms != imported:
+		arms.owner = null
+		var parent := arms.get_parent()
+		if parent != null:
+			parent.remove_child(arms)
+		imported.free()
+	# The inverse puts the baked rifle grip on the Rifle node's origin.
+	arms.transform = anchor_xform.affine_inverse()
+	return arms
+
+
+static func player_body_from(path: String) -> Node3D:
+	if path != "" and ResourceLoader.exists(path):
+		var packed := load(path) as PackedScene
+		if packed != null:
+			var imported := packed.instantiate()
+			var body := imported.get_node_or_null(PLAYER_BODY_ROOT_NODE) as Node3D
+			if body == null and imported.name == PLAYER_BODY_ROOT_NODE and imported is Node3D:
+				body = imported
+			if body != null:
+				if body != imported:
+					body.owner = null
+					var parent := body.get_parent()
+					if parent != null:
+						parent.remove_child(body)
+					imported.free()
+				body.transform = Transform3D.IDENTITY
+				return body
+			imported.free()
+	return _greybox_body()
+
+
+static func _greybox_body() -> Node3D:
+	var body := Node3D.new()
+	body.name = "PlayerBody"
+	var mesh_instance := MeshInstance3D.new()
+	mesh_instance.name = "Body_Capsule"
+	var capsule := CapsuleMesh.new()
+	capsule.radius = 0.3
+	capsule.height = 1.85
+	mesh_instance.mesh = capsule
+	mesh_instance.position = Vector3(0.0, 0.925, 0.0)
+	body.add_child(mesh_instance)
+	return body
+
+
+func _set_shadow_only(node: Node) -> void:
+	if node is GeometryInstance3D:
+		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	for child in node.get_children():
+		_set_shadow_only(child)
 
 
 func _build_pistol() -> void:
