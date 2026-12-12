@@ -74,6 +74,7 @@ const FLIPS_UNLOCKED := true
 const DEV_DROP_KEYS := false
 const FLIP_DURATION_S := 0.60
 const FLIP_RECOVER_S := 0.25
+const FLIP_STEADY_NOD_DEG := 12.0
 
 signal clip_changed
 
@@ -146,6 +147,7 @@ var _used_ladders: Array[String] = []
 var _flip_front: bool = true
 var _flip_left: float = 0.0
 var _flip_offset: float = 0.0
+var _flip_steady: bool = false
 var _flip_twist_deg: float = 0.0
 var _flip_recover_left: float = 0.0
 var _pause_tap_clock: float = -1.0
@@ -1254,6 +1256,7 @@ func flip_pressed(front: bool) -> bool:
 	if _ads:
 		return false
 	_flip_front = front
+	_flip_steady = FirstTrySettings.live != null and FirstTrySettings.live.steady_flips
 	_flip_left = FLIP_DURATION_S
 	_flip_offset = 0.0
 	_flip_twist_deg = 0.0
@@ -1276,7 +1279,10 @@ func _tick_flip(delta: float) -> void:
 	var progress := 1.0 - _flip_left / FLIP_DURATION_S
 	var eased := progress * progress * (3.0 - 2.0 * progress)
 	var sign := -1.0 if _flip_front else 1.0
-	_flip_offset = sign * TAU * eased
+	if _flip_steady:
+		_flip_offset = sign * deg_to_rad(FLIP_STEADY_NOD_DEG) * sin(PI * progress)
+	else:
+		_flip_offset = sign * TAU * eased
 	_apply_camera_pose()
 
 
@@ -1702,7 +1708,11 @@ func _apply_fov() -> void:
 func _apply_camera_pose() -> void:
 	if _camera_pivot == null:
 		return
-	_camera_pivot.rotation.x = _pitch - _kick + _flip_offset
+	var pivot_x := _pitch - _kick + _flip_offset
+	if _flip_steady and is_flipping():
+		var limit := deg_to_rad(PITCH_LIMIT_DEG)
+		pivot_x = clampf(pivot_x, -limit, limit)
+	_camera_pivot.rotation.x = pivot_x
 
 
 func _on_settings_changed() -> void:

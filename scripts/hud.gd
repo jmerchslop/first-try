@@ -26,6 +26,7 @@ var _spawn_map_button: Button
 var _sens_slider: HSlider
 var _ads_slider: HSlider
 var _fov_slider: HSlider
+var _steady_flips: CheckButton
 var _sens_label: Label
 var _ads_label: Label
 var _fov_label: Label
@@ -135,6 +136,8 @@ func set_paused(should_pause: bool) -> void:
 		_player.set_ads_held(false)
 	_pause.visible = should_pause
 	get_tree().paused = should_pause
+	if should_pause:
+		_sync_sliders_from_settings()
 	_sync_spawn_map_button()
 	if should_pause:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -877,6 +880,11 @@ func _build_pause() -> void:
 	column.add_child(_ads_slider)
 	column.add_child(_fov_label)
 	column.add_child(_fov_slider)
+	_steady_flips = CheckButton.new()
+	_steady_flips.name = "SteadyFlips"
+	_steady_flips.text = "Steady flips (small nod, no full roll)"
+	_steady_flips.add_theme_font_size_override("font_size", 22)
+	column.add_child(_steady_flips)
 
 	var keys := _label(18)
 	keys.text = "WASD move    Mouse look    Space jump\nLMB fire    RMB hold ADS    Q swap    F inspect\nTab spawn map    R reset drop    Esc settings\nE frontflip    C backflip    G knife (click to throw)\nIn the air, Esc or Start is a menu tap (a PAUSE trick)"
@@ -910,6 +918,7 @@ func _build_pause() -> void:
 	_sens_slider.value_changed.connect(_on_sens_changed)
 	_ads_slider.value_changed.connect(_on_ads_changed)
 	_fov_slider.value_changed.connect(_on_fov_changed)
+	_steady_flips.toggled.connect(_on_steady_flips_toggled)
 
 
 func _sync_sliders_from_settings() -> void:
@@ -917,6 +926,8 @@ func _sync_sliders_from_settings() -> void:
 	_sens_slider.set_value_no_signal(FirstTrySettings.live.mouse_sensitivity)
 	_ads_slider.set_value_no_signal(FirstTrySettings.live.ads_sensitivity_multiplier)
 	_fov_slider.set_value_no_signal(FirstTrySettings.live.fov)
+	if _steady_flips != null and FirstTrySettings.live != null:
+		_steady_flips.set_pressed_no_signal(FirstTrySettings.live.steady_flips)
 	_refresh_slider_labels()
 	_building_ui = false
 
@@ -940,6 +951,12 @@ func _on_fov_changed(value: float) -> void:
 		return
 	FirstTrySettings.live.set_fov(value)
 	_refresh_slider_labels()
+
+
+func _on_steady_flips_toggled(pressed: bool) -> void:
+	if _building_ui or FirstTrySettings.live == null:
+		return
+	FirstTrySettings.live.set_steady_flips(pressed)
 
 
 func _refresh_slider_labels() -> void:
