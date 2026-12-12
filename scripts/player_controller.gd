@@ -66,6 +66,7 @@ const REPLAY_SLOW_BEFORE_FRAMES := 15
 const REPLAY_SLOW_AFTER_FRAMES := 30
 
 static var force_killcam_auto_for_tests := false
+static var force_quota_run_for_tests := false
 const INSPECT_ANIM_S := 0.60
 const INSPECT_FIRE_LOCK_S := 0.25
 const INSPECT_POS := Vector3(-0.16, 0.11, -0.04)
@@ -122,6 +123,7 @@ var _throw_lock_left := 0.0
 var _fire_latched := false
 var _thrown: ThrownKnife
 var _killcam := KillcamRecorder.new()
+var _run := LikeQuotaRun.new()
 var _hit_stop_left := 0.0
 var _replaying := false
 var _replay_frames: Array[Dictionary] = []
@@ -649,6 +651,8 @@ func camera_fov() -> float:
 func teleport_to_drop(index: int) -> void:
 	if index < 1 or index > _spawns.size():
 		return
+	if quota_run_enabled():
+		_run.on_teleport(_clip.state != ClipState.State.READY, _clip.state == ClipState.State.AIRBORNE)
 	var spawn := _spawns[index - 1]
 	_hang_ladder = null
 	_hang_left = 0.0
@@ -823,6 +827,8 @@ func fire_sniper() -> bool:
 			_tricks.register_wallbang()
 		_tricks.commit_aim_settle(_aim_bonus_for(shot_airborne))
 		_tricks.settle_kill(_clip.kills, _ads, _ads_hold_s)
+		if quota_run_enabled():
+			_run.resolve_kill(likes())
 		confirmed_hits_serial += 1
 		_kill_downs = kill_names.duplicate()
 		_pending_kill_record = true
@@ -939,12 +945,25 @@ func _physics_process(delta: float) -> void:
 		_tricks.clear()
 		_clear_aim_settle()
 		clear_pause_tap()
+		if quota_run_enabled() and _run.resolve_no_kill():
+			clip_changed.emit()
 	if _clip.state == ClipState.State.LANDED or _clip.round_over:
 		_clear_gadget()
 	_update_tracer(delta)
 	var wiped_out := _clip.state == ClipState.State.LANDED and not _clip.round_over
 	_killcam.push(_capture_killcam_frame(), wiped_out)
 	_kill_downs = PackedStringArray()
+
+
+func quota_run() -> LikeQuotaRun:
+	return _run
+
+
+func quota_run_enabled() -> bool:
+	if force_quota_run_for_tests:
+		return true
+	var tree := get_tree()
+	return tree != null and get_parent() == tree.current_scene
 
 
 func killcam_auto_enabled() -> bool:

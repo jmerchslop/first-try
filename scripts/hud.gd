@@ -14,6 +14,9 @@ const BANNER_COLLATERAL_COLOR := Color("#FDE68A")
 
 var _player: PlayerController
 var _clip_label: Label
+var _quota_line: Label
+var _run_line: Label
+var _banner_run: Label
 var _kills_label: Label
 var _shots_label: Label
 var _drop_label: Label
@@ -462,9 +465,25 @@ func _process(delta: float) -> void:
 	_hint_label.visible = _player.is_clip_ready() and not (_picker != null and _picker.is_open())
 	if _banner_hint != null:
 		var hint := BANNER_HINT_PICKER if picker_on else BANNER_HINT
+		if _player.quota_run_enabled():
+			hint = hint.replace("R RETRY", _player.quota_run().retry_hint())
 		if _player.can_replay():
 			hint += "   K REPLAY"
 		_banner_hint.text = hint
+	var quota_on := _player.quota_run_enabled()
+	if _quota_line != null:
+		_quota_line.visible = quota_on
+		_run_line.visible = quota_on
+		if quota_on:
+			var run := _player.quota_run()
+			_quota_line.text = run.hud_line()
+			_run_line.text = run.run_line()
+			var quota_color := Color("#FDE68A")
+			if run.result == LikeQuotaRun.Result.CLEARED:
+				quota_color = Color("#4ADE80")
+			elif run.result == LikeQuotaRun.Result.MISSED:
+				quota_color = Color("#F87171")
+			_quota_line.add_theme_color_override("font_color", quota_color)
 	var showing_replay := _player.is_replaying()
 	if _play_column != null:
 		_play_column.visible = not showing_replay
@@ -612,16 +631,61 @@ func banner_text() -> String:
 	var likes_line := _banner_likes.text
 	if _banner_aim != null and _banner_aim.text != "":
 		likes_line = _banner_aim.text + "\n" + likes_line
-	return "%s\n%s%s\n%s\n%s" % [_banner_title.text, _banner_callout.text, _banner_rest.text, likes_line, _banner_hint.text]
+	var run_line := ""
+	if _banner_run != null and _banner_run.text != "":
+		run_line = "\n" + _banner_run.text
+	return "%s\n%s%s\n%s%s\n%s" % [_banner_title.text, _banner_callout.text, _banner_rest.text, likes_line, run_line, _banner_hint.text]
+
+
+func quota_text() -> String:
+	if _quota_line == null or not _quota_line.visible:
+		return ""
+	return _quota_line.text
+
+
+func run_text() -> String:
+	if _run_line == null or not _run_line.visible:
+		return ""
+	return _run_line.text
 
 
 func _refresh_banner() -> void:
 	if _banner == null or _player == null:
 		return
 	var clip := _player.get_clip()
-	_banner.visible = clip.round_over and not _player.is_replaying()
-	if not clip.round_over:
+	var run_on := _player.quota_run_enabled()
+	if not run_on:
+		_banner.visible = clip.round_over and not _player.is_replaying()
+		_banner_title.add_theme_color_override("font_color", Color(0.96, 0.97, 0.99))
+		if _banner_run != null:
+			_banner_run.text = ""
+		if not clip.round_over:
+			return
+		_fill_kill_banner(clip)
 		return
+	var run := _player.quota_run()
+	var decided := clip.round_over or run.result != LikeQuotaRun.Result.PENDING
+	_banner.visible = decided and not _player.is_replaying()
+	if not decided:
+		return
+	if run.result == LikeQuotaRun.Result.CLEARED:
+		_banner_title.add_theme_color_override("font_color", Color("#4ADE80"))
+	else:
+		_banner_title.add_theme_color_override("font_color", Color("#F87171"))
+	if clip.round_over:
+		_fill_kill_banner(clip)
+	else:
+		_banner_callout.text = "NO KILL"
+		_banner_callout.add_theme_color_override("font_color", Color(0.96, 0.97, 0.98))
+		_banner_rest.text = ""
+		_banner_aim.text = ""
+	_banner_title.text = run.banner_title()
+	_banner_likes.text = run.banner_likes_line()
+	if _banner_run != null:
+		_banner_run.text = run.banner_run_line()
+
+
+func _fill_kill_banner(clip: ClipState) -> void:
 	_banner_title.text = ClipState.ROUND_OVER_TEXT
 	var place := "MID-AIR" if clip.killed_airborne else "ON THE GROUND"
 	if clip.is_collateral(PlayerController.COLLATERAL_MIN):
@@ -665,6 +729,10 @@ func _build_banner() -> void:
 	_banner_likes = _label(BANNER_LINE_SIZE)
 	_banner_likes.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_banner.add_child(_banner_likes)
+	_banner_run = _label(26)
+	_banner_run.name = "RunResult"
+	_banner_run.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_banner.add_child(_banner_run)
 	_banner_hint = _label(24)
 	_banner_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_banner_hint.text = BANNER_HINT
@@ -694,6 +762,14 @@ func _build_play_hud() -> void:
 	margin.add_child(column)
 	_play_column = column
 
+	_quota_line = _label(30)
+	_quota_line.name = "QuotaLine"
+	_quota_line.visible = false
+	_quota_line.add_theme_color_override("font_color", Color("#FDE68A"))
+	_run_line = _label(22)
+	_run_line.name = "RunLine"
+	_run_line.visible = false
+	_run_line.add_theme_color_override("font_color", Color("#CBD5E1"))
 	_clip_label = _label(34)
 	_kills_label = _label(24)
 	_shots_label = _label(24)
@@ -701,6 +777,8 @@ func _build_play_hud() -> void:
 	_hint_label = _label(18)
 	_hint_label.text = HINT
 	_hint_label.add_theme_color_override("font_color", Color("#CBD5E1"))
+	column.add_child(_quota_line)
+	column.add_child(_run_line)
 	column.add_child(_clip_label)
 	column.add_child(_kills_label)
 	column.add_child(_shots_label)
