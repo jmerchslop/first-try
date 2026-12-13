@@ -63,6 +63,10 @@ var _watch_button: Button
 var _kit_tree_button: Button
 var _kit_tree: KitTreePanel
 var _kit_from := ""
+var _main_menu: MainMenuPanel
+var _main_menu_button: Button
+var _settings_from_menu := false
+var _menu_hid: Array[CanvasItem] = []
 var _tape: VBoxContainer
 var _tape_chain: Label
 var _tape_math: Label
@@ -89,7 +93,9 @@ func _ready() -> void:
 		_player.clip_changed.connect(_refresh_tape)
 	_ensure_picker()
 	_ensure_kit_tree()
+	_ensure_main_menu()
 	_build_killcam_overlay()
+	call_deferred("_startup_main_menu")
 	_refresh_banner()
 	_refresh_tape()
 
@@ -131,6 +137,9 @@ func _sync_spawn_map_button() -> void:
 	if _kit_tree_button != null:
 		_kit_tree_button.disabled = blocked
 		_kit_tree_button.visible = _player != null and _player.progression_enabled()
+	if _main_menu_button != null:
+		_main_menu_button.disabled = blocked
+		_main_menu_button.visible = _main_menu != null and _main_menu.wants_startup()
 
 
 func _open_spawn_map() -> void:
@@ -142,6 +151,9 @@ func _open_spawn_map() -> void:
 
 
 func set_paused(should_pause: bool) -> void:
+	if not should_pause and _settings_from_menu:
+		_return_to_menu_from_settings()
+		return
 	if should_pause and _player != null:
 		_player.set_ads_held(false)
 	_pause.visible = should_pause
@@ -471,6 +483,9 @@ func _process(delta: float) -> void:
 	_drop_label.text = _player.drop_label()
 	_ensure_picker()
 	_ensure_kit_tree()
+	_ensure_main_menu()
+	if _main_menu != null and _main_menu.is_open():
+		return
 	var picker_on := _picker != null and _picker.is_active()
 	_hint_label.text = HINT_PICKER if picker_on else HINT
 	_hint_label.visible = _player.is_clip_ready() and not (_picker != null and _picker.is_open())
@@ -579,6 +594,8 @@ func open_kit_tree(from: String) -> bool:
 	_player.set_ads_held(false)
 	if from == "pause" and _pause != null:
 		_pause.visible = false
+	if from == "menu" and _main_menu != null:
+		_main_menu.visible = false
 	get_tree().paused = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_kit_tree.open_panel()
@@ -595,6 +612,15 @@ func _on_kit_tree_closed() -> void:
 		return
 	if from == "picker":
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		return
+	if from == "menu":
+		if _main_menu != null and _main_menu.is_open():
+			_main_menu.visible = true
+			_main_menu.show_title()
+			get_tree().paused = true
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			return
+		set_paused(false)
 		return
 	set_paused(false)
 
@@ -625,6 +651,143 @@ func _ensure_picker() -> void:
 	_picker.setup(_player)
 	if not _picker.kit_tree_requested.is_connected(_open_kit_from_picker):
 		_picker.kit_tree_requested.connect(_open_kit_from_picker)
+	if _main_menu != null:
+		_picker.startup_gate = Callable(_main_menu, "wants_startup")
+
+
+func main_menu() -> MainMenuPanel:
+	return _main_menu
+
+
+func main_menu_visible() -> bool:
+	return _main_menu != null and _main_menu.visible
+
+
+func main_menu_button() -> Button:
+	return _main_menu_button
+
+
+func open_main_menu() -> bool:
+	return go_to_main_menu()
+
+
+func go_to_main_menu() -> bool:
+	_ensure_main_menu()
+	if _main_menu == null or not _main_menu.open_menu():
+		return false
+	if _pause != null:
+		_pause.visible = false
+	_hide_play_hud()
+	return true
+
+
+func settings_from_menu() -> void:
+	if _main_menu == null or not _main_menu.is_open():
+		return
+	_settings_from_menu = true
+	_main_menu.visible = false
+	if _pause != null:
+		_pause.visible = true
+	_sync_sliders_from_settings()
+	if _spawn_map_button != null:
+		_spawn_map_button.visible = false
+	if _watch_button != null:
+		_watch_button.visible = false
+	if _kit_tree_button != null:
+		_kit_tree_button.visible = false
+	if _main_menu_button != null:
+		_main_menu_button.visible = false
+	get_tree().paused = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func play_hud_hidden() -> bool:
+	if _main_menu == null or not _main_menu.is_open():
+		return false
+	for child in get_children():
+		if _menu_keeps(child):
+			continue
+		if child is CanvasItem and (child as CanvasItem).visible:
+			return false
+	return true
+
+
+func _ensure_main_menu() -> void:
+	if _main_menu != null or _player == null:
+		return
+	_main_menu = MainMenuPanel.new()
+	add_child(_main_menu)
+	_main_menu.setup(_player)
+	_main_menu.play_requested.connect(_on_menu_play)
+	_main_menu.settings_requested.connect(settings_from_menu)
+	_main_menu.kit_tree_requested.connect(_on_menu_kit)
+	if _picker != null:
+		_picker.startup_gate = Callable(_main_menu, "wants_startup")
+
+
+func _startup_main_menu() -> void:
+	if _main_menu == null or _player == null or not _main_menu.wants_startup():
+		return
+	_player.apply_character(CharacterRoster.load_selected(_main_menu.settings_path()))
+	if _main_menu.open_menu():
+		_hide_play_hud()
+
+
+func _on_menu_play() -> void:
+	if _main_menu != null:
+		_main_menu.close_menu()
+	_show_play_hud()
+	if _picker == null or not _picker.is_active() or not _picker.open_picker():
+		get_tree().paused = false
+		if DisplayServer.get_name() != "headless":
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _on_menu_kit() -> void:
+	open_kit_tree("menu")
+
+
+func _on_main_menu_pressed() -> void:
+	if _player != null and _player.is_replaying():
+		_player.stop_replay()
+	go_to_main_menu()
+
+
+func _hide_play_hud() -> void:
+	_menu_hid.clear()
+	for child in get_children():
+		if _menu_keeps(child):
+			continue
+		if child is CanvasItem and (child as CanvasItem).visible:
+			(child as CanvasItem).visible = false
+			_menu_hid.append(child)
+
+
+func _show_play_hud() -> void:
+	for item in _menu_hid:
+		if is_instance_valid(item):
+			item.visible = true
+	_menu_hid.clear()
+
+
+func _menu_keeps(child: Node) -> bool:
+	return child == _main_menu or child == _pause or child == _picker or child == _kit_tree
+
+
+func _return_to_menu_from_settings() -> void:
+	_settings_from_menu = false
+	if _pause != null:
+		_pause.visible = false
+	if _spawn_map_button != null:
+		_spawn_map_button.visible = true
+	if _watch_button != null:
+		_watch_button.visible = true
+	_sync_spawn_map_button()
+	if _main_menu != null:
+		_main_menu.visible = true
+		_main_menu.show_title()
+	get_tree().paused = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
 func tape_chain_font_size() -> int:
@@ -1076,6 +1239,13 @@ func _build_pause() -> void:
 	_kit_tree_button.focus_mode = Control.FOCUS_NONE
 	_kit_tree_button.pressed.connect(func() -> void: open_kit_tree("pause"))
 	watch_row.add_child(_kit_tree_button)
+	_main_menu_button = _button("MAIN MENU")
+	_main_menu_button.name = "MainMenuButton"
+	_main_menu_button.custom_minimum_size = Vector2(240, 44)
+	_main_menu_button.visible = false
+	_main_menu_button.focus_mode = Control.FOCUS_NONE
+	_main_menu_button.pressed.connect(_on_main_menu_pressed)
+	watch_row.add_child(_main_menu_button)
 	_sync_spawn_map_button()
 
 	_sens_slider.value_changed.connect(_on_sens_changed)

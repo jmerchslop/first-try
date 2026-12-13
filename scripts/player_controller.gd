@@ -122,6 +122,7 @@ var _booted: bool = false
 var _rifle: Node3D
 var _arms: Node3D
 var _body: Node3D
+var character_id: String = CharacterRoster.DEFAULT_ID
 var _pistol: Node3D
 var _gadget: Node3D
 var _gadget_state := "NONE"
@@ -2208,10 +2209,35 @@ func _build_rifle() -> void:
 
 
 # The arms are tied to the Rifle node on purpose, so they dip, hide and inspect with the rifle.
+func apply_character(id: String) -> String:
+	var resolved := CharacterRoster.resolve_id(id)
+	if resolved == character_id and _body != null and is_instance_valid(_body):
+		return resolved
+	character_id = resolved
+	_drop_character_node(_arms)
+	_arms = null
+	_drop_character_node(_body)
+	_body = null
+	_build_arms()
+	_build_body()
+	return resolved
+
+
+func _drop_character_node(node: Node) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	var parent := node.get_parent()
+	if parent != null:
+		parent.remove_child(node)
+	node.free()
+
+
 func _build_arms() -> void:
 	if _rifle == null:
 		return
-	var arms := player_arms_from(PLAYER_ARMS_PATH)
+	var arms := player_arms_from(CharacterRoster.arms_path_for(character_id))
+	if arms == null and character_id != CharacterRoster.DEFAULT_ID:
+		arms = player_arms_from(PLAYER_ARMS_PATH)
 	if arms == null:
 		return
 	arms.name = "PlayerArms"
@@ -2222,7 +2248,7 @@ func _build_arms() -> void:
 
 
 func _build_body() -> void:
-	var body := player_body_from(PLAYER_BODY_PATH)
+	var body := player_body_from(CharacterRoster.body_path_for(character_id))
 	body.name = "PlayerBodyShadow"
 	body.position = Vector3.ZERO
 	add_child(body)

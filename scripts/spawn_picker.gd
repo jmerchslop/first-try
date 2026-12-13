@@ -30,6 +30,7 @@ var _map: TextureRect
 var _markers: Array[Button] = []
 var _rows: Array[Label] = []
 var _kit_button: Button
+var startup_gate: Callable
 
 
 func setup(player: PlayerController) -> void:
@@ -117,8 +118,12 @@ func _activate() -> void:
 		return
 	var parent := _player.get_parent()
 	_active = force_active_for_tests or (parent != null and parent == get_tree().current_scene)
-	if _active:
-		open_picker()
+	if not _active:
+		return
+	# The main menu owns the first screen. It opens the map itself from PLAY RUN.
+	if startup_gate.is_valid() and bool(startup_gate.call()):
+		return
+	open_picker()
 
 
 func _input(event: InputEvent) -> void:
