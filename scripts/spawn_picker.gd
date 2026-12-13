@@ -3,6 +3,8 @@ extends Control
 
 ## Top-down spawn picker. It reads DropPoints and MinimapBounds from whatever map is loaded.
 
+signal kit_tree_requested
+
 static var force_active_for_tests := false
 
 const MAP_HEIGHT_PX := 720
@@ -27,6 +29,7 @@ var _camera: Camera3D
 var _map: TextureRect
 var _markers: Array[Button] = []
 var _rows: Array[Label] = []
+var _kit_button: Button
 
 
 func setup(player: PlayerController) -> void:
@@ -80,6 +83,7 @@ func open_picker() -> bool:
 		_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	_place_markers()
 	_apply_highlight()
+	_sync_kit_button()
 	visible = true
 	_open = true
 	get_tree().paused = true
@@ -144,6 +148,8 @@ func _input(event: InputEvent) -> void:
 		choose(_last_chosen)
 	elif _is_close_request(event):
 		close_picker()
+	elif _is_kit_request(event):
+		kit_tree_requested.emit()
 
 
 func _build_ui() -> void:
@@ -159,6 +165,16 @@ func _build_ui() -> void:
 	title.add_theme_font_size_override("font_size", 48)
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(title)
+	_kit_button = Button.new()
+	_kit_button.name = "KitTreeButton"
+	_kit_button.text = "KIT & TREE (B)"
+	_kit_button.position = Vector2(560, 92)
+	_kit_button.custom_minimum_size = Vector2(240, 48)
+	_kit_button.focus_mode = Control.FOCUS_NONE
+	_kit_button.add_theme_font_size_override("font_size", 22)
+	_kit_button.pressed.connect(func() -> void: kit_tree_requested.emit())
+	add_child(_kit_button)
+	_sync_kit_button()
 	var extent := _bounds_xz()
 	var depth := maxf(extent.size.y, 1.0)
 	var width_m := maxf(extent.size.x, 1.0)
@@ -303,6 +319,18 @@ func _is_open_request(event: InputEvent) -> bool:
 
 func _is_close_request(event: InputEvent) -> bool:
 	return _key_pressed(event, KEY_TAB) or _button_pressed(event, JOY_BUTTON_BACK) or _button_pressed(event, JOY_BUTTON_B)
+
+
+func _is_kit_request(event: InputEvent) -> bool:
+	if _player == null or not _player.progression_enabled():
+		return false
+	return _key_pressed(event, KEY_B) or _button_pressed(event, JOY_BUTTON_Y)
+
+
+func _sync_kit_button() -> void:
+	if _kit_button == null:
+		return
+	_kit_button.visible = _player != null and _player.progression_enabled()
 
 
 func _is_reset(event: InputEvent) -> bool:

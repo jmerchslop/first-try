@@ -60,6 +60,9 @@ var _pop_last := ""
 var _flash_pending := true
 var _flash_left := -1.0
 var _watch_button: Button
+var _kit_tree_button: Button
+var _kit_tree: KitTreePanel
+var _kit_from := ""
 var _tape: VBoxContainer
 var _tape_chain: Label
 var _tape_math: Label
@@ -85,6 +88,7 @@ func _ready() -> void:
 		_player.clip_changed.connect(_refresh_banner)
 		_player.clip_changed.connect(_refresh_tape)
 	_ensure_picker()
+	_ensure_kit_tree()
 	_build_killcam_overlay()
 	_refresh_banner()
 	_refresh_tape()
@@ -121,9 +125,12 @@ func _spawn_map_blocked() -> bool:
 
 
 func _sync_spawn_map_button() -> void:
-	if _spawn_map_button == null:
-		return
-	_spawn_map_button.disabled = _spawn_map_blocked()
+	var blocked := _spawn_map_blocked()
+	if _spawn_map_button != null:
+		_spawn_map_button.disabled = blocked
+	if _kit_tree_button != null:
+		_kit_tree_button.disabled = blocked
+		_kit_tree_button.visible = _player != null and _player.progression_enabled()
 
 
 func _open_spawn_map() -> void:
@@ -433,6 +440,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			WindowFit.toggle_fullscreen(get_window())
 			get_viewport().set_input_as_handled()
 			return
+		if key.physical_keycode == KEY_B and key.pressed and not get_tree().paused and open_kit_tree("game"):
+			get_viewport().set_input_as_handled()
+			return
 	if event.is_action_pressed("pause"):
 		if _menu_tap_allowed():
 			if _player.pause_flash_active():
@@ -460,6 +470,7 @@ func _process(delta: float) -> void:
 	_shots_label.text = "SHOTS: %d" % _player.clip_shots()
 	_drop_label.text = _player.drop_label()
 	_ensure_picker()
+	_ensure_kit_tree()
 	var picker_on := _picker != null and _picker.is_active()
 	_hint_label.text = HINT_PICKER if picker_on else HINT
 	_hint_label.visible = _player.is_clip_ready() and not (_picker != null and _picker.is_open())
@@ -540,6 +551,67 @@ func spawn_picker() -> SpawnPicker:
 	return _picker
 
 
+func kit_tree() -> KitTreePanel:
+	return _kit_tree
+
+
+func kit_tree_visible() -> bool:
+	return _kit_tree != null and _kit_tree.is_open()
+
+
+func kit_tree_button() -> Button:
+	return _kit_tree_button
+
+
+func open_kit_tree(from: String) -> bool:
+	if _player == null or not _player.progression_enabled():
+		return false
+	if _kit_tree != null and _kit_tree.is_open():
+		return false
+	if _spawn_map_blocked():
+		return false
+	if from == "game" and get_tree().paused:
+		return false
+	_ensure_kit_tree()
+	if _kit_tree == null:
+		return false
+	_kit_from = from
+	_player.set_ads_held(false)
+	if from == "pause" and _pause != null:
+		_pause.visible = false
+	get_tree().paused = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_kit_tree.open_panel()
+	return true
+
+
+func _on_kit_tree_closed() -> void:
+	var from := _kit_from
+	_kit_from = ""
+	if from == "pause":
+		if _pause != null:
+			_pause.visible = true
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		return
+	if from == "picker":
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		return
+	set_paused(false)
+
+
+func _open_kit_from_picker() -> void:
+	open_kit_tree("picker")
+
+
+func _ensure_kit_tree() -> void:
+	if _kit_tree != null or _player == null:
+		return
+	_kit_tree = KitTreePanel.new()
+	add_child(_kit_tree)
+	_kit_tree.setup(_player)
+	_kit_tree.closed.connect(_on_kit_tree_closed)
+
+
 func hint_text() -> String:
 	return _hint_label.text if _hint_label != null else ""
 
@@ -551,6 +623,8 @@ func _ensure_picker() -> void:
 	_picker.name = "SpawnPicker"
 	add_child(_picker)
 	_picker.setup(_player)
+	if not _picker.kit_tree_requested.is_connected(_open_kit_from_picker):
+		_picker.kit_tree_requested.connect(_open_kit_from_picker)
 
 
 func tape_chain_font_size() -> int:
@@ -683,6 +757,10 @@ func _refresh_banner() -> void:
 	_banner_likes.text = run.banner_likes_line()
 	if _banner_run != null:
 		_banner_run.text = run.banner_run_line()
+		if _player.progression_enabled() and _player.last_banked_likes() > 0:
+			var banked := _player.last_banked_likes()
+			var total := _player.creator_profile().banked_likes
+			_banner_run.text += "\n+%s BANKED   BANK %s" % [LikeQuotaRun.format_likes(banked), LikeQuotaRun.format_likes(total)]
 
 
 func _fill_kill_banner(clip: ClipState) -> void:
@@ -965,7 +1043,7 @@ func _build_pause() -> void:
 	column.add_child(_steady_flips)
 
 	var keys := _label(18)
-	keys.text = "WASD move    Mouse look    Space jump\nLMB fire    RMB hold ADS    Q swap    F inspect\nTab spawn map    R reset drop    Esc settings\nE frontflip    C backflip    G knife (click to throw)\nIn the air, Esc or Start is a menu tap (a PAUSE trick)"
+	keys.text = "WASD move    Mouse look    Space jump\nLMB fire    RMB hold ADS    Q swap    F inspect\nTab spawn map    R reset drop    Esc settings\n1-4 kit tricks (1 frontflip, 2 backflip)    B kit & tree\nG knife (click to throw)\nIn the air, Esc or Start is a menu tap (a PAUSE trick)"
 	keys.add_theme_color_override("font_color", Color("#CBD5E1"))
 	column.add_child(keys)
 
@@ -991,6 +1069,13 @@ func _build_pause() -> void:
 	_watch_button.disabled = true
 	_watch_button.pressed.connect(_watch_replay)
 	watch_row.add_child(_watch_button)
+	_kit_tree_button = _button("KIT & TREE")
+	_kit_tree_button.name = "KitTreeButton"
+	_kit_tree_button.custom_minimum_size = Vector2(240, 44)
+	_kit_tree_button.visible = false
+	_kit_tree_button.focus_mode = Control.FOCUS_NONE
+	_kit_tree_button.pressed.connect(func() -> void: open_kit_tree("pause"))
+	watch_row.add_child(_kit_tree_button)
 	_sync_spawn_map_button()
 
 	_sens_slider.value_changed.connect(_on_sens_changed)

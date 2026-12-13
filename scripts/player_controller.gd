@@ -67,6 +67,7 @@ const REPLAY_SLOW_AFTER_FRAMES := 30
 
 static var force_killcam_auto_for_tests := false
 static var force_quota_run_for_tests := false
+static var force_progression_for_tests := false
 const INSPECT_ANIM_S := 0.60
 const INSPECT_FIRE_LOCK_S := 0.25
 const INSPECT_POS := Vector3(-0.16, 0.11, -0.04)
@@ -80,11 +81,14 @@ const LADDER_LURCH_PUSH_MPS := 5.0
 const LADDER_LURCH_UP_MPS := 3.0
 const FLIPS_UNLOCKED := true
 const DEV_DROP_KEYS := false
+const KIT_SLOT_KEYS: Array[Key] = [KEY_1, KEY_2, KEY_3, KEY_4]
+const KIT_SLOT_BUTTONS: Array[JoyButton] = [JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT]
 const FLIP_DURATION_S := 0.60
 const FLIP_RECOVER_S := 0.25
 const FLIP_STEADY_NOD_DEG := 12.0
 
 signal clip_changed
+signal profile_changed
 
 var confirmed_hits_serial: int = 0
 var last_collider_name: String = ""
@@ -126,6 +130,9 @@ var _replay_knife: Node3D
 var _live_knife_shown := false
 var _killcam := KillcamRecorder.new()
 var _run := LikeQuotaRun.new()
+var _profile := CreatorProfile.new()
+var profile_path: String = CreatorProfile.LIVE_PATH
+var _last_banked := 0
 var _hit_stop_left := 0.0
 var _replaying := false
 var _replay_frames: Array[Dictionary] = []
@@ -214,6 +221,7 @@ func _ready() -> void:
 func boot() -> void:
 	_cache_spawns()
 	_booted = true
+	load_profile()
 	teleport_to_drop(1)
 	_capture_mouse()
 
@@ -409,8 +417,7 @@ func knife_hit_target(dummy: TargetDummy) -> bool:
 	close_pause_flash()
 	_tricks.set_airborne(airborne)
 	_tricks.settle_knife_kill()
-	if quota_run_enabled():
-		_run.resolve_kill(likes())
+	_resolve_quota_kill()
 	last_shot_kill_names = PackedStringArray([dummy.name])
 	confirmed_hits_serial += 1
 	_kill_downs = PackedStringArray([dummy.name])
@@ -734,6 +741,7 @@ func teleport_to_drop(index: int) -> void:
 	force_update_transform()
 	_pending_kill_record = false
 	_kill_downs = PackedStringArray()
+	_last_banked = 0
 	_killcam.clear()
 	clip_changed.emit()
 
@@ -828,7 +836,7 @@ func fire_sniper() -> bool:
 				if bounces > 0:
 					kills_after_bounce += 1
 			continue
-		if collider is CollisionObject3D and (collider as Node).is_in_group("ricochet") and bounces < RICOCHET_MAX_BOUNCES:
+		if collider is CollisionObject3D and (collider as Node).is_in_group("ricochet") and bounces < RICOCHET_MAX_BOUNCES and ricochet_unlocked():
 			var normal := (hit.get("normal") as Vector3).normalized()
 			var bounced := direction.bounce(normal)
 			if bounced.length_squared() < 0.0001 or normal.length_squared() < 0.5:
@@ -842,7 +850,7 @@ func fire_sniper() -> bool:
 			travelled += leg_origin.distance_to(hit_pos)
 			leg_origin = hit_pos + normal * 0.02
 			continue
-		if collider is CollisionObject3D and (collider as Node).is_in_group("wallbangable") and wallbang_layers < WALLBANG_MAX_LAYERS:
+		if collider is CollisionObject3D and (collider as Node).is_in_group("wallbangable") and wallbang_layers < WALLBANG_MAX_LAYERS and wallbang_unlocked():
 			wallbang_layers += 1
 			shot_passed_wallbang = true
 			exclude.append((collider as CollisionObject3D).get_rid())
@@ -863,8 +871,7 @@ func fire_sniper() -> bool:
 			_tricks.register_wallbang()
 		_tricks.commit_aim_settle(_aim_bonus_for(shot_airborne))
 		_tricks.settle_kill(_clip.kills, _ads, _ads_hold_s)
-		if quota_run_enabled():
-			_run.resolve_kill(likes())
+		_resolve_quota_kill()
 		confirmed_hits_serial += 1
 		_kill_downs = kill_names.duplicate()
 		_pending_kill_record = true
@@ -897,10 +904,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and (event as InputEventKey).echo:
 		return
-	if _is_flip_press(event, KEY_E, JOY_BUTTON_DPAD_UP):
+	for slot in KIT_SLOT_KEYS.size():
+		if _is_flip_press(event, KIT_SLOT_KEYS[slot], KIT_SLOT_BUTTONS[slot]):
+			kit_slot_pressed(slot)
+			return
+	# Real play moves the flips onto the kit. Older tests still send E and C.
+	if not progression_enabled() and _is_flip_press(event, KEY_E, JOY_BUTTON_DPAD_UP):
 		flip_pressed(true)
 		return
-	if _is_flip_press(event, KEY_C, JOY_BUTTON_DPAD_DOWN):
+	if not progression_enabled() and _is_flip_press(event, KEY_C, JOY_BUTTON_DPAD_DOWN):
 		flip_pressed(false)
 		return
 	if _is_flip_press(event, KEY_G, JOY_BUTTON_X):
@@ -1007,6 +1019,71 @@ func killcam_auto_enabled() -> bool:
 		return true
 	var tree := get_tree()
 	return tree != null and get_parent() == tree.current_scene
+
+
+func progression_enabled() -> bool:
+	if force_progression_for_tests:
+		return true
+	var tree := get_tree()
+	return tree != null and get_parent() == tree.current_scene
+
+
+func creator_profile() -> CreatorProfile:
+	return _profile
+
+
+func last_banked_likes() -> int:
+	return _last_banked
+
+
+func load_profile() -> bool:
+	if not progression_enabled():
+		return false
+	var loaded := _profile.load_from_path(profile_path)
+	profile_changed.emit()
+	return loaded
+
+
+func save_profile() -> bool:
+	profile_changed.emit()
+	if not progression_enabled():
+		return false
+	return _profile.save_to_path(profile_path)
+
+
+func wallbang_unlocked() -> bool:
+	# Headless tests leave the branch open. Real play starts locked.
+	return not progression_enabled() or _profile.is_wallbang_unlocked()
+
+
+func ricochet_unlocked() -> bool:
+	return not progression_enabled() or _profile.is_ricochet_unlocked()
+
+
+func fall_gravity_multiplier() -> float:
+	if not progression_enabled():
+		return 1.0
+	return _profile.gravity_multiplier()
+
+
+func kit_slot_pressed(slot: int) -> bool:
+	var trick := _profile.kit_slot(slot)
+	if trick == CreatorProfile.TRICK_FRONTFLIP:
+		return flip_pressed(true)
+	if trick == CreatorProfile.TRICK_BACKFLIP:
+		return flip_pressed(false)
+	return false
+
+
+func _resolve_quota_kill() -> void:
+	if not quota_run_enabled():
+		return
+	if not _run.resolve_kill(likes()):
+		return
+	if _run.result != LikeQuotaRun.Result.CLEARED or not progression_enabled():
+		return
+	_last_banked = _profile.bank_cleared_clip_likes(_run.clip_likes)
+	save_profile()
 
 
 func is_hit_stopping() -> bool:
@@ -1543,7 +1620,9 @@ func _apply_movement(delta: float) -> void:
 		elif velocity.y < 0.0:
 			velocity.y = 0.0
 	else:
-		velocity.y -= _gravity * delta
+		# Feather Fall only slows the way down. A jump still climbs at full gravity.
+		var fall_scale := fall_gravity_multiplier() if velocity.y < 0.0 else 1.0
+		velocity.y -= _gravity * fall_scale * delta
 		if wish.length() > 0.001:
 			var target_air := wish * WALK_SPEED
 			velocity.x = move_toward(velocity.x, target_air.x, AIR_ACCEL * delta)
