@@ -64,6 +64,12 @@ const HIT_STOP_S := 0.50
 const REPLAY_SLOW_SPEED := 0.25
 const REPLAY_SLOW_BEFORE_FRAMES := 15
 const REPLAY_SLOW_AFTER_FRAMES := 30
+const KNIFE_CAM_BACK_M := 1.35
+const KNIFE_CAM_UP_M := 0.35
+const KNIFE_CAM_LOOK_AHEAD_M := 2.0
+const KNIFE_CAM_WALL_PAD_M := 0.15
+const KNIFE_CAM_BLEND_FRAMES := 6
+const KNIFE_CAM_SETTLE_FRAMES := 10
 
 static var force_killcam_auto_for_tests := false
 static var force_quota_run_for_tests := false
@@ -128,6 +134,12 @@ var _fire_latched := false
 var _thrown: ThrownKnife
 var _replay_knife: Node3D
 var _live_knife_shown := false
+var _knife_cam: Camera3D
+var _knife_cam_on := false
+var _knife_cam_remembered: Camera3D
+var _knife_follow := false
+var _knife_follow_first := -1
+var _knife_cam_poses: Array[Transform3D] = []
 var _killcam := KillcamRecorder.new()
 var _run := LikeQuotaRun.new()
 var _profile := CreatorProfile.new()
@@ -1170,6 +1182,7 @@ func start_replay() -> bool:
 		_live_knife_shown = _thrown.visible
 		_thrown.visible = false
 	_restore_targets()
+	_plan_knife_follow()
 	if _replay_index >= 0 and _replay_index < _replay_frames.size():
 		_present_replay_frame(_replay_index)
 		_mark_replay_through(_replay_index)
@@ -1181,6 +1194,10 @@ func stop_replay() -> void:
 	if not _replaying:
 		return
 	_replaying = false
+	_knife_cam_off()
+	_knife_follow = false
+	_knife_follow_first = -1
+	_knife_cam_poses.clear()
 	var played: Array[Dictionary] = []
 	played.append_array(_replay_frames)
 	_replay_frames.clear()
@@ -1248,6 +1265,7 @@ func _present_replay_frame(index: int) -> void:
 		_blend_replay_frame(frame, _replay_frames[index + 1], frac)
 	if _replay_kill_index >= 0 and index >= _replay_kill_index:
 		_apply_kill_tracers()
+	_update_knife_cam(index, frac)
 
 
 func _blend_replay_frame(current: Dictionary, nxt: Dictionary, frac: float) -> void:
@@ -1378,6 +1396,184 @@ func _ensure_replay_knife() -> void:
 	_replay_knife.name = "ReplayKnife"
 	_replay_knife.visible = false
 	parent.add_child(_replay_knife)
+
+
+func knife_cam_node() -> Camera3D:
+	return _knife_cam
+
+
+func knife_cam_active() -> bool:
+	return _knife_cam_on
+
+
+func replay_follows_knife() -> bool:
+	return _replaying and _knife_follow
+
+
+func knife_follow_first_index() -> int:
+	if not _knife_follow:
+		return -1
+	return _knife_follow_first
+
+
+func replay_kill_frame() -> int:
+	if not _replaying:
+		return -1
+	return _replay_kill_index
+
+
+static func knife_chase_point(knife_pos: Vector3, direction: Vector3) -> Vector3:
+	var dir := direction
+	if dir.length_squared() > 0.000001:
+		dir = dir.normalized()
+	return knife_pos - dir * KNIFE_CAM_BACK_M + Vector3.UP * KNIFE_CAM_UP_M
+
+
+static func knife_chase_pose(cam_pos: Vector3, look_at_point: Vector3) -> Transform3D:
+	var to_look := look_at_point - cam_pos
+	if to_look.length_squared() < 0.000001:
+		return Transform3D(Basis.IDENTITY, cam_pos)
+	var forward := to_look.normalized()
+	# A straight up or down look has no unique roll. Pick a stable sideways up.
+	var up := Vector3.UP
+	if absf(forward.dot(Vector3.UP)) > 0.98:
+		up = Vector3.RIGHT
+	return Transform3D(Basis.looking_at(to_look, up), cam_pos)
+
+
+func knife_cam_wall_safe(knife_pos: Vector3, wanted: Vector3) -> Vector3:
+	var world := get_world_3d()
+	if world == null:
+		return wanted
+	var query := PhysicsRayQueryParameters3D.create(knife_pos, wanted)
+	query.collision_mask = WORLD_MASK
+	query.collide_with_bodies = true
+	query.collide_with_areas = false
+	query.exclude = [get_rid()]
+	var hit := world.direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return wanted
+	var hit_pos := hit.get("position") as Vector3
+	var from_hit := knife_pos - hit_pos
+	if from_hit.length() < KNIFE_CAM_WALL_PAD_M:
+		return knife_pos
+	return hit_pos + from_hit.normalized() * KNIFE_CAM_WALL_PAD_M
+
+
+func _plan_knife_follow() -> void:
+	_knife_follow = false
+	_knife_follow_first = -1
+	_knife_cam_poses.clear()
+	if _replay_kill_index < 0:
+		return
+	if _thrown == null or not is_instance_valid(_thrown) or _thrown.killed_name == "":
+		return
+	var start := killcam_start_index()
+	var first := -1
+	for index in range(start, _replay_frames.size()):
+		if bool(_replay_frames[index].get("knife_on", false)):
+			first = index
+			break
+	if first < 0 or first > _replay_kill_index:
+		return
+	var direction := Vector3.FORWARD
+	var last_origin := Vector3.ZERO
+	var seeded := false
+	for index in range(first, _replay_frames.size()):
+		var frame: Dictionary = _replay_frames[index]
+		var origin := last_origin
+		if bool(frame.get("knife_on", false)) and frame.has("knife"):
+			var knife_xform: Transform3D = frame["knife"]
+			origin = knife_xform.origin
+			if not seeded:
+				direction = -knife_xform.basis.z
+				if direction.length_squared() > 0.000001:
+					direction = direction.normalized()
+				seeded = true
+		var next_origin := origin
+		if index + 1 < _replay_frames.size():
+			var nxt: Dictionary = _replay_frames[index + 1]
+			if bool(nxt.get("knife_on", false)) and nxt.has("knife"):
+				var next_xform: Transform3D = nxt["knife"]
+				next_origin = next_xform.origin
+		var step := next_origin - origin
+		if step.length() > 0.01:
+			direction = step.normalized()
+		var wanted := knife_chase_point(origin, direction)
+		var cam_pos := knife_cam_wall_safe(origin, wanted)
+		var look := origin + direction * KNIFE_CAM_LOOK_AHEAD_M
+		if index >= _replay_kill_index:
+			var settle := clampf(float(index - _replay_kill_index + 1) / float(KNIFE_CAM_SETTLE_FRAMES), 0.0, 1.0)
+			look = look.lerp(origin, settle)
+		_knife_cam_poses.append(knife_chase_pose(cam_pos, look))
+		last_origin = origin
+	if _knife_cam_poses.is_empty():
+		return
+	_ensure_knife_cam()
+	_knife_follow = true
+	_knife_follow_first = first
+
+
+func _ensure_knife_cam() -> void:
+	if _knife_cam != null and is_instance_valid(_knife_cam):
+		return
+	var parent := get_parent()
+	if parent == null:
+		return
+	_knife_cam = Camera3D.new()
+	_knife_cam.name = "KnifeCam"
+	_knife_cam.near = 0.05
+	_knife_cam.current = false
+	parent.add_child(_knife_cam)
+
+
+func _update_knife_cam(index: int, frac: float) -> void:
+	if not _knife_follow or index < _knife_follow_first:
+		_knife_cam_off()
+		return
+	var local := index - _knife_follow_first
+	if local < 0 or local >= _knife_cam_poses.size():
+		_knife_cam_off()
+		return
+	var pose: Transform3D = _knife_cam_poses[local]
+	if frac > 0.0 and local + 1 < _knife_cam_poses.size():
+		pose = pose.interpolate_with(_knife_cam_poses[local + 1], frac)
+	var settings_fov := FirstTrySettings.live.fov if FirstTrySettings.live != null else 90.0
+	var blend := (float(index - _knife_follow_first) + frac) / float(KNIFE_CAM_BLEND_FRAMES)
+	if blend < 1.0 and _camera != null:
+		var amount := smoothstep(0.0, 1.0, clampf(blend, 0.0, 1.0))
+		pose = _camera.global_transform.interpolate_with(pose, amount)
+		settings_fov = lerpf(_camera.fov, settings_fov, amount)
+	_ensure_knife_cam()
+	if _knife_cam == null:
+		return
+	_knife_cam.global_transform = pose
+	_knife_cam.fov = settings_fov
+	if not _knife_cam_on:
+		var viewport := get_viewport()
+		_knife_cam_remembered = viewport.get_camera_3d() if viewport != null else _camera
+		_knife_cam.make_current()
+		_knife_cam_on = true
+	# The recorded frame just showed the gun. Keep it off the knife shot.
+	if _rifle != null:
+		_rifle.visible = false
+	if _pistol != null:
+		_pistol.visible = false
+	if _gadget != null:
+		_gadget.visible = false
+
+
+func _knife_cam_off() -> void:
+	if not _knife_cam_on:
+		return
+	_knife_cam_on = false
+	if _knife_cam != null and is_instance_valid(_knife_cam):
+		_knife_cam.current = false
+	if _knife_cam_remembered != null and is_instance_valid(_knife_cam_remembered):
+		_knife_cam_remembered.make_current()
+	elif _camera != null:
+		_camera.make_current()
+	_knife_cam_remembered = null
 
 
 func _apply_recorded_node(node: Node3D, frame: Dictionary, transform_key: String, visible_key: String) -> void:
