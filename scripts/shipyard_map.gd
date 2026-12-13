@@ -7,6 +7,9 @@ const TARGET_SCENE := preload("res://scenes/target.tscn")
 const SPAWN_NAMES: PackedStringArray = ["STACKS", "SHIP DECK", "CRANE DECK", "BOOM"]
 const SPAWN_DIFFICULTY: PackedStringArray = ["EASY", "MEDIUM", "HARD", "EXPERT"]
 
+const SUN_ROTATION_DEGREES := Vector3(-38.0, -32.0, 0.0)
+const SKY_FILL_ROTATION_DEGREES := Vector3(-55.0, 148.0, 0.0)
+
 const LADDERS := {
 	"Ladder_CraneNW": {
 		"outward": Vector3(-1, 0, 0),
@@ -27,10 +30,17 @@ func _ready() -> void:
 	_tag_surfaces("Wallbang_", "wallbangable", "amber_thin")
 	_tag_surfaces("Ricochet_", "ricochet", "ricochet_plate")
 	_tag_ladders()
-	var sun := get_node("Sun") as DirectionalLight3D
-	sun.rotation_degrees = Vector3(-50.0, -32.0, 0.0)
+	_aim_lights()
 	var player := get_node("Player") as PlayerController
 	player.boot()
+
+
+func _aim_lights() -> void:
+	var sun := get_node("Sun") as DirectionalLight3D
+	sun.rotation_degrees = SUN_ROTATION_DEGREES
+	var fill := get_node_or_null("SkyFill") as DirectionalLight3D
+	if fill != null:
+		fill.rotation_degrees = SKY_FILL_ROTATION_DEGREES
 
 
 func _build_spawns() -> void:
