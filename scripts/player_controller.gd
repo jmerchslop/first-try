@@ -226,6 +226,8 @@ var _trick_arms: Node3D
 var _trick_arms_path := ""
 var _left_arm_posed := false
 var _selfie_screen: StandardMaterial3D
+var _ember_material: StandardMaterial3D
+var _handheld_view: SubViewport
 var _pause_tap_clock: float = -1.0
 var _pause_flash_start: float = -1.0
 var _pause_flash_closed: bool = true
@@ -2788,6 +2790,10 @@ func _build_kit_props() -> void:
 		_prop_nodes[id] = prop
 		if id == TrickCatalog.SELFIE:
 			_selfie_screen = _screen_material(prop)
+		elif id == TrickCatalog.HANDHELD:
+			_build_handheld_screen(prop)
+		elif id == TrickCatalog.BLUNT_ROLL:
+			_ember_material = _glow_material(prop)
 
 
 func _apply_kit_prop_pose() -> void:
@@ -2815,6 +2821,8 @@ func _apply_kit_prop_pose() -> void:
 		holding_paddles = _hold_paddles(paddles)
 	elif HeldTricks.is_left_hand(active):
 		holding_left = _pose_left_held(active, prop_node(active))
+	elif HeldTricks.is_two_hand_held(active):
+		holding_paddles = _hold_two_hand(active, prop_node(active))
 	if _left_arm_posed and not holding_left:
 		ArmHold.reset_arm(rifle_arms_skeleton(), "Left")
 		_left_arm_posed = false
@@ -2852,6 +2860,113 @@ func _pose_left_held(id: String, prop: Node3D) -> bool:
 	if id == TrickCatalog.SELFIE and _selfie_screen != null:
 		_selfie_screen.albedo_color = HeldTricks.selfie_screen_color(along, _kit_trick_clock)
 	return true
+
+
+func _hold_two_hand(id: String, prop: Node3D) -> bool:
+	if prop == null or _camera == null:
+		return false
+	var along := _kit_along(id)
+	var pose := HeldTricks.two_hand_pose(id, along, _kit_trick_clock)
+	var cam := _camera.global_transform
+	prop.global_transform = cam * (pose["prop"] as Transform3D)
+	var spoon := prop.get_node_or_null("Spoon") as Node3D
+	if spoon != null and pose.has("spoon"):
+		spoon.global_transform = cam * (pose["spoon"] as Transform3D)
+	if id == TrickCatalog.HANDHELD:
+		_tick_handheld_screen(along)
+	elif id == TrickCatalog.BLUNT_ROLL and _ember_material != null:
+		_ember_material.emission_energy_multiplier = 4.0 * HeldTricks.ember_glow(along)
+	var sk := _ensure_trick_arms()
+	if not ArmHold.has_arm(sk, "Left") or not ArmHold.has_arm(sk, "Right"):
+		return false
+	var sk_from_cam := sk.global_transform.affine_inverse() * cam
+	for side in ["Left", "Right"]:
+		var target: Transform3D = pose["left"] if side == "Left" else pose["right"]
+		var dir := LEFT_SHOULDER_DIR if side == "Left" else RIGHT_SHOULDER_DIR
+		var hand: Transform3D = sk_from_cam * target * ArmHold.grip_frame(sk, side).affine_inverse()
+		ArmHold.place_hand(sk, side, hand, (sk_from_cam.basis * dir).normalized())
+	return true
+
+
+func _build_handheld_screen(prop: Node3D) -> void:
+	var screen := prop.get_node_or_null("Screen") as MeshInstance3D
+	if screen == null:
+		return
+	var view := SubViewport.new()
+	view.name = "HandheldView"
+	view.size = Vector2i(128, 92)
+	view.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
+	view.disable_3d = true
+	var sky := ColorRect.new()
+	sky.name = "Sky"
+	sky.color = Color("#1E3A8A")
+	sky.size = Vector2(128, 92)
+	view.add_child(sky)
+	var target := ColorRect.new()
+	target.name = "Target"
+	target.color = Color("#F43F5E")
+	target.size = Vector2(14, 22)
+	target.position = Vector2(100, 50)
+	view.add_child(target)
+	var shot := ColorRect.new()
+	shot.name = "Shot"
+	shot.color = Color("#FDE68A")
+	shot.size = Vector2(6, 6)
+	view.add_child(shot)
+	var hit := Label.new()
+	hit.name = "Hit"
+	hit.text = "HIT!"
+	hit.position = Vector2(40, 8)
+	hit.add_theme_color_override("font_color", Color("#FDE68A"))
+	view.add_child(hit)
+	prop.add_child(view)
+	_handheld_view = view
+	var base := StandardMaterial3D.new()
+	base.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	base.albedo_texture = view.get_texture()
+	screen.material_override = _viewmodel_material(base)
+	_tick_handheld_screen(0.0)
+
+
+func _tick_handheld_screen(along: float) -> void:
+	if _handheld_view == null:
+		return
+	var span := HeldTricks.CONSOLE_SHOT[1] - HeldTricks.CONSOLE_SHOT[0]
+	var u := clampf((along - HeldTricks.CONSOLE_SHOT[0]) / span, 0.0, 1.0)
+	var flown := minf(u / 0.7, 1.0)
+	var arc := Vector2(8, 60).lerp(Vector2(102, 58), flown)
+	arc.y -= 30.0 * sin(PI * flown)
+	var shot := _handheld_view.get_node("Shot") as ColorRect
+	shot.position = arc
+	shot.visible = u < 0.7
+	(_handheld_view.get_node("Hit") as Label).visible = u >= 0.7
+	(_handheld_view.get_node("Target") as ColorRect).rotation = PI * 0.5 if u >= 0.7 else 0.0
+
+
+func handheld_shows_hit() -> bool:
+	return _handheld_view != null and (_handheld_view.get_node("Hit") as Label).visible
+
+
+func handheld_view() -> SubViewport:
+	return _handheld_view
+
+
+func ember_material() -> StandardMaterial3D:
+	return _ember_material
+
+
+func _glow_material(prop: Node3D) -> StandardMaterial3D:
+	var ember := prop.get_node_or_null("Ember") as MeshInstance3D
+	if ember == null:
+		return null
+	var base := StandardMaterial3D.new()
+	base.albedo_color = Color("#F97316")
+	base.emission_enabled = true
+	base.emission = Color("#FB923C")
+	base.emission_energy_multiplier = 0.6
+	var mat := _viewmodel_material(base) as StandardMaterial3D
+	ember.material_override = mat
+	return mat
 
 
 func _screen_material(prop: Node3D) -> StandardMaterial3D:

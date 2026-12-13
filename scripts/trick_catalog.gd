@@ -24,7 +24,10 @@ const FUSHIGI := "fushigi"
 const YOYO := "yoyo"
 const SELFIE := "selfie"
 const AUTOGRAPH := "autograph"
-const ORDER: Array[String] = [FRONTFLIP, BACKFLIP, COFFEE_SIP, DEFIB_CHARGE, FUSHIGI, YOYO, SELFIE, AUTOGRAPH]
+const CEREAL_EAT := "cereal_eat"
+const HANDHELD := "handheld"
+const BLUNT_ROLL := "blunt_roll"
+const ORDER: Array[String] = [FRONTFLIP, BACKFLIP, COFFEE_SIP, DEFIB_CHARGE, FUSHIGI, YOYO, SELFIE, AUTOGRAPH, CEREAL_EAT, HANDHELD, BLUNT_ROLL]
 
 const TRICKS := {
 	FRONTFLIP: {
@@ -98,6 +101,33 @@ const TRICKS := {
 		"duration_sec": 0.90,
 		"preferred_killcam_pov": POV_FIRST,
 		"prop_glb_path": "res://assets/models/props/autograph_marker_prop.glb",
+	},
+	CEREAL_EAT: {
+		"title": "CEREAL EAT",
+		"label": "CEREAL EAT",
+		"kind": KIND_PROP,
+		"hand_mode": TWO_HAND,
+		"duration_sec": 1.20,
+		"preferred_killcam_pov": POV_FIRST,
+		"prop_glb_path": "res://assets/models/props/cereal_bowl_prop.glb",
+	},
+	HANDHELD: {
+		"title": "HANDHELD",
+		"label": "HANDHELD",
+		"kind": KIND_PROP,
+		"hand_mode": TWO_HAND,
+		"duration_sec": 1.30,
+		"preferred_killcam_pov": POV_FIRST,
+		"prop_glb_path": "res://assets/models/props/handheld_console_prop.glb",
+	},
+	BLUNT_ROLL: {
+		"title": "BLUNT ROLL",
+		"label": "BLUNT ROLL",
+		"kind": KIND_PROP,
+		"hand_mode": TWO_HAND,
+		"duration_sec": 1.10,
+		"preferred_killcam_pov": POV_THIRD,
+		"prop_glb_path": "res://assets/models/props/blunt_prop.glb",
 	},
 }
 

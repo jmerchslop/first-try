@@ -58,6 +58,8 @@ static func is_left_hand(id: String) -> bool:
 
 
 static func root_name(id: String) -> String:
+	if ROOT_NAMES_2H.has(id):
+		return str(ROOT_NAMES_2H[id])
 	return str(ROOT_NAMES.get(id, ""))
 
 
@@ -209,6 +211,8 @@ static func dress(id: String, prop: Node3D) -> void:
 
 ## Greybox stand-ins with the same node names, used only if a glb is missing.
 static func greybox(id: String) -> Node3D:
+	if is_two_hand_held(id):
+		return greybox_2h(id)
 	var root: Node3D = Node3D.new()
 	root.name = root_name(id)
 	match id:
@@ -237,4 +241,141 @@ static func greybox(id: String) -> Node3D:
 			tip.position = Vector3(0.0, 0.0, -0.0405)
 			root.add_child(tip)
 	dress(id, root)
+	return root
+
+
+# ---------------------------------------------------------------- FT24B2: 2H tricks
+# The rifle is put away and the TrickArms copy (FT24P) holds the prop with both hands.
+
+const CEREAL_EAT := "cereal_eat"
+const HANDHELD := "handheld"
+const BLUNT_ROLL := "blunt_roll"
+const TWO_HAND_TRICKS: Array[String] = [CEREAL_EAT, HANDHELD, BLUNT_ROLL]
+const ROOT_NAMES_2H := {
+	CEREAL_EAT: "CerealBowlProp",
+	HANDHELD: "HandheldConsoleProp",
+	BLUNT_ROLL: "BluntProp",
+}
+const TWO_RISE_END := 0.20
+const TWO_FALL_START := 0.85
+const TWO_LOW := Vector3(0.0, -0.50, 0.0)
+
+const BOWL_FIST := Vector3(-0.10, -0.25, -0.44)
+const SPOON_GRIP := 0.035
+const SPOON_HEAD := 0.125
+const SPOON_MOUTH := Vector3(0.0, -0.08, -0.24)
+const SPOON_SCOOPS := [[0.20, 0.52], [0.52, 0.84]]
+
+const CONSOLE_CENTER := Vector3(0.0, -0.15, -0.40)
+const CONSOLE_TILT_DEG := 25.0
+const CONSOLE_GRIP_X := 0.092
+const CONSOLE_SHOT := [0.25, 0.80]
+
+const BLUNT_FIST := Vector3(0.10, -0.15, -0.48)
+const BLUNT_INDEX := Vector3(-1.0, 0.1, -0.15)
+const BLUNT_MOUTH := Vector3(0.05, -0.15, -0.34)
+const BLUNT_ROLL_END := 0.55
+const BLUNT_HIT := [0.55, 0.70, 0.80]
+
+
+static func is_two_hand_held(id: String) -> bool:
+	return TWO_HAND_TRICKS.has(id)
+
+
+static func two_lift(t: float) -> float:
+	if t < TWO_RISE_END:
+		return smoothstep(0.0, TWO_RISE_END, t)
+	if t > TWO_FALL_START:
+		return 1.0 - smoothstep(TWO_FALL_START, 1.0, t)
+	return 1.0
+
+
+# 0 = spoon in the bowl, 1 = spoon at my mouth.
+static func spoon_up(t: float) -> float:
+	for scoop in SPOON_SCOOPS:
+		var u := _window(t, scoop[0], scoop[1])
+		if u > 0.0 and u < 1.0:
+			if u < 0.35:
+				return smoothstep(0.0, 0.35, u)
+			if u < 0.55:
+				return 1.0
+			return 1.0 - smoothstep(0.55, 1.0, u)
+	return 0.0
+
+
+static func ember_glow(t: float) -> float:
+	if t < BLUNT_HIT[0] or t > BLUNT_HIT[2] + 0.1:
+		return 0.15
+	if t < BLUNT_HIT[1]:
+		return lerpf(0.15, 1.0, smoothstep(BLUNT_HIT[0], BLUNT_HIT[1], t))
+	if t < BLUNT_HIT[2]:
+		return 1.0
+	return lerpf(1.0, 0.15, smoothstep(BLUNT_HIT[2], BLUNT_HIT[2] + 0.1, t))
+
+
+## Both hands for a 2H trick: {"left", "right", "prop"} (+ "spoon" for CEREAL EAT), camera space.
+static func two_hand_pose(id: String, t: float, clock: float) -> Dictionary:
+	var low := TWO_LOW * (1.0 - two_lift(t))
+	match id:
+		CEREAL_EAT:
+			var left := fist(BOWL_FIST + low, Vector3(0.0, 1.0, 0.2), Vector3(0.3, 0.0, -1.0))
+			var bowl_off := Transform3D(Basis(Vector3(0.0, -1.0, 0.0), Vector3(1.0, 0.0, 0.0), Vector3(0.0, 0.0, 1.0)), Vector3(0.035, 0.0, 0.0))
+			var bowl := left * bowl_off
+			var in_bowl := bowl.origin + Vector3(0.0, 0.045, 0.0)
+			var lift_amount := spoon_up(t)
+			var head := in_bowl.lerp(SPOON_MOUTH, lift_amount)
+			var index_dir := Vector3(-0.6, -0.6, -0.25).lerp(Vector3(-0.5, 0.35, 0.8), lift_amount).normalized()
+			var right := fist(head - index_dir * SPOON_HEAD, Vector3(0.0, 1.0, 0.1), index_dir)
+			# Spoon: its handle end is its origin and it runs along its local -X.
+			var spoon_off := Transform3D(Basis(Vector3(0.0, 0.0, 1.0), Vector3(1.0, 0.0, 0.0), Vector3(0.0, 1.0, 0.0)), Vector3(0.0, 0.0, SPOON_GRIP))
+			return {"left": left, "right": right, "prop": bowl, "spoon": right * spoon_off}
+		HANDHELD:
+			var c := CONSOLE_CENTER + low + Vector3(0.0, 0.004 * sin(clock * TAU * 5.0), 0.0)
+			var basis := Basis(Vector3.RIGHT, deg_to_rad(-CONSOLE_TILT_DEG))
+			var console := Transform3D(basis, c)
+			var up := basis * Vector3.UP
+			var fwd := basis * Vector3(0.0, 0.0, -1.0)
+			var lpos := console * Vector3(-CONSOLE_GRIP_X, -0.012, -0.004)
+			var rpos := console * Vector3(CONSOLE_GRIP_X, -0.012, -0.004)
+			var left := fist(lpos, basis * Vector3.RIGHT + fwd * 0.3, up)
+			var right := fist(rpos, basis * Vector3.LEFT + fwd * 0.3, up)
+			return {"left": left, "right": right, "prop": console}
+		BLUNT_ROLL:
+			var hit := 0.0
+			if t >= BLUNT_HIT[0]:
+				var into := smoothstep(BLUNT_HIT[0], BLUNT_HIT[1], t)
+				var out := 1.0 - smoothstep(BLUNT_HIT[2], TWO_FALL_START, t)
+				hit = into * out
+			var pos := BLUNT_FIST.lerp(BLUNT_MOUTH, hit) + low
+			var index_dir := BLUNT_INDEX.lerp(Vector3(-0.15, -0.1, -1.0), hit).normalized()
+			var right := fist(pos, Vector3(0.0, 1.0, 0.3), index_dir)
+			var blunt := right * Transform3D(Basis(Vector3(0.0, 0.0, 1.0), clock * TAU * 3.0 if t < BLUNT_ROLL_END else 0.0), Vector3(0.0, 0.0, -0.03))
+			# The left fist cups the middle of the blunt and rubs back and forth, then drops away for the hit.
+			var mid := right * Vector3(0.0, 0.0, -0.07)
+			var rub := 0.02 * sin(clock * TAU * 3.0)
+			var away := smoothstep(BLUNT_ROLL_END - 0.05, BLUNT_ROLL_END + 0.1, t)
+			var lpos := mid + Vector3(0.0, -0.04, 0.0) + index_dir * rub + TWO_LOW * away
+			var left := fist(lpos, Vector3(0.3, 1.0, 0.0), Vector3(-0.2, 0.0, -1.0))
+			return {"left": left, "right": right, "prop": blunt}
+	return {}
+
+
+static func two_root_name(id: String) -> String:
+	return str(ROOT_NAMES_2H.get(id, ""))
+
+
+static func greybox_2h(id: String) -> Node3D:
+	var root := Node3D.new()
+	root.name = two_root_name(id)
+	match id:
+		CEREAL_EAT:
+			root.add_child(PlayerController._kit_cylinder("Bowl", 0.075, 0.05, 0.06, "#F8FAFC", Vector3(0.0, 0.03, 0.0)))
+			var spoon := PlayerController._knife_box("Spoon", Vector3(0.16, 0.01, 0.025), "#CBD5E1", Vector3(0.12, 0.066, 0.0))
+			root.add_child(spoon)
+		HANDHELD:
+			root.add_child(PlayerController._knife_box("Body", Vector3(0.17, 0.08, 0.022), "#7C3AED", Vector3.ZERO))
+			root.add_child(PlayerController._knife_box("Screen", Vector3(0.064, 0.046, 0.001), "#111827", Vector3(0.0, 0.005, 0.0115)))
+		BLUNT_ROLL:
+			root.add_child(PlayerController._knife_box("Wrap", Vector3(0.012, 0.012, 0.107), "#78350F", Vector3(0.0, 0.0, -0.024)))
+			root.add_child(PlayerController._kit_sphere("Ember", 0.005, Color("#F97316"), Vector3(0.0, 0.0, -0.0779)))
 	return root
