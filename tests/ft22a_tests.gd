@@ -3,6 +3,10 @@ extends SceneTree
 ## Main menu and Character Select. Headless suites leave the menu off unless the test flag is on.
 
 const SAVE_PATH := "user://ft22a_character.cfg"
+# Locked-slot checks point her at a folder that does not exist.
+const SLOT_2 := "ace_partner"
+const MISSING_BODY := "res://assets/models/characters/missing/ace_partner_body.glb"
+const MISSING_ARMS := "res://assets/models/characters/missing/ace_partner_arms_viewmodel.glb"
 
 var _passed := 0
 var _failed := 0
@@ -49,22 +53,23 @@ func _run() -> void:
 
 func _test_roster() -> void:
 	var names := CharacterRoster.ids()
-	_expect(names.size() == 2 and names[0] == "arcade_ace" and names[1] == "character_2", "FT22A the roster is Arcade Ace then the new challenger")
+	_expect(names.size() == 2 and names[0] == "arcade_ace" and names[1] == SLOT_2, "FT22A the roster is Arcade Ace then Ace Partner")
 	var ace := CharacterRoster.get_character("arcade_ace")
 	_expect(ace["body_glb_path"] == PlayerController.PLAYER_BODY_PATH and ace["arms_glb_path"] == PlayerController.PLAYER_ARMS_PATH and CharacterRoster.is_ready("arcade_ace"), "FT22A Arcade Ace uses the shipped body and arms")
-	var challenger := CharacterRoster.get_character("character_2")
-	_expect(challenger["display_name"] == "NEW CHALLENGER" and challenger["tagline"] == "A new creator is on the way." and CharacterRoster.body_path("character_2").ends_with("character_2_body.glb") and CharacterRoster.arms_path("character_2").ends_with("character_2_arms_viewmodel.glb"), "FT22A slot 2 is named NEW CHALLENGER and points at her two files")
-	_expect(not CharacterRoster.is_ready("character_2") and CharacterRoster.resolve_id("character_2") == "arcade_ace" and CharacterRoster.body_path_for("character_2") == PlayerController.PLAYER_BODY_PATH and CharacterRoster.arms_path_for("character_2") == PlayerController.PLAYER_ARMS_PATH, "FT22A slot 2 is locked and resolves to Arcade Ace")
+	var challenger := CharacterRoster.get_character(SLOT_2)
+	_expect(challenger["display_name"] == "ACE PARTNER" and challenger["tagline"] == "Arcade Ace's trickshot partner." and CharacterRoster.body_path(SLOT_2).ends_with("ace_partner_body.glb") and CharacterRoster.arms_path(SLOT_2).ends_with("ace_partner_arms_viewmodel.glb"), "FT22A slot 2 is named ACE PARTNER and points at her two files")
+	_hide_slot_2()
+	_expect(not CharacterRoster.is_ready(SLOT_2) and CharacterRoster.resolve_id(SLOT_2) == "arcade_ace" and CharacterRoster.body_path_for(SLOT_2) == PlayerController.PLAYER_BODY_PATH and CharacterRoster.arms_path_for(SLOT_2) == PlayerController.PLAYER_ARMS_PATH, "FT22A slot 2 is locked and resolves to Arcade Ace")
 	_expect(not CharacterRoster.has("nope") and CharacterRoster.get_character("nope")["id"] == "arcade_ace" and CharacterRoster.resolve_id("nope") == "arcade_ace", "FT22A an unknown id falls back to Arcade Ace")
 
 
 func _test_save() -> void:
 	_expect(CharacterRoster.load_selected(SAVE_PATH) == "arcade_ace", "FT22A a missing file selects Arcade Ace")
-	_expect(not CharacterRoster.save_selected("character_2", SAVE_PATH), "FT22A a locked character cannot be saved")
+	_expect(not CharacterRoster.save_selected(SLOT_2, SAVE_PATH), "FT22A a locked character cannot be saved")
 	_expect(CharacterRoster.save_selected("arcade_ace", SAVE_PATH) and CharacterRoster.load_selected(SAVE_PATH) == "arcade_ace", "FT22A Arcade Ace round-trips")
 	_use_ace_files()
-	_expect(CharacterRoster.is_ready("character_2") and CharacterRoster.save_selected("character_2", SAVE_PATH) and CharacterRoster.load_selected(SAVE_PATH) == "character_2", "FT22A an unlocked slot 2 round-trips")
-	CharacterRoster.path_overrides_for_tests.clear()
+	_expect(CharacterRoster.is_ready(SLOT_2) and CharacterRoster.save_selected(SLOT_2, SAVE_PATH) and CharacterRoster.load_selected(SAVE_PATH) == SLOT_2, "FT22A an unlocked slot 2 round-trips")
+	_hide_slot_2()
 	_expect(CharacterRoster.load_selected(SAVE_PATH) == "arcade_ace", "FT22A a saved slot 2 without files loads Arcade Ace")
 	var file := ConfigFile.new()
 	file.set_value("character", "selected_id", "nope")
@@ -111,10 +116,10 @@ func _test_characters() -> void:
 	var menu := _hud.main_menu()
 	menu.show_characters()
 	_expect(menu.current_view() == "characters" and menu.card_status_text("arcade_ace") == "SELECTED" and menu.card_select_button("arcade_ace").disabled, "FT22A Arcade Ace is selected")
-	_expect(menu.card_status_text("character_2") == CharacterRoster.COMING_SOON_TEXT and menu.card_select_button("character_2").text == "LOCKED" and menu.card_select_button("character_2").disabled and _card_has("character_2", "character_2_body.glb") and _card_has("character_2", "character_2_arms_viewmodel.glb"), "FT22A slot 2 says it is coming soon and lists both files")
+	_expect(menu.card_status_text(SLOT_2) == CharacterRoster.COMING_SOON_TEXT and menu.card_select_button(SLOT_2).text == "LOCKED" and menu.card_select_button(SLOT_2).disabled and _card_has(SLOT_2, "ace_partner_body.glb") and _card_has(SLOT_2, "ace_partner_arms_viewmodel.glb"), "FT22A slot 2 says it is coming soon and lists both files")
 	var before := _player.character_id
-	menu.select_character("character_2")
-	var applied := _player.apply_character("character_2")
+	menu.select_character(SLOT_2)
+	var applied := _player.apply_character(SLOT_2)
 	_expect(before == "arcade_ace" and applied == "arcade_ace" and _player.character_id == "arcade_ace", "FT22A selecting the locked slot keeps Arcade Ace")
 	_press_esc(menu)
 	_expect(menu.current_view() == "title" and menu.is_open(), "FT22A Esc returns to the title")
@@ -123,21 +128,21 @@ func _test_characters() -> void:
 	_expect(menu.current_view() == "title", "FT22A BACK returns to the title")
 	_use_ace_files()
 	menu.show_characters()
-	_expect(menu.card_status_text("character_2") == "READY" and menu.card_select_button("character_2").text == "SELECT" and not menu.card_select_button("character_2").disabled, "FT22A slot 2 is READY once her files exist")
+	_expect(menu.card_status_text(SLOT_2) == "READY" and menu.card_select_button(SLOT_2).text == "SELECT" and not menu.card_select_button(SLOT_2).disabled, "FT22A slot 2 is READY once her files exist")
 	var old_arms := _player.player_arms_node()
 	var old_body := _player.player_body_node()
-	menu.card_select_button("character_2").pressed.emit()
+	menu.card_select_button(SLOT_2).pressed.emit()
 	var arms := _player.player_arms_node()
 	var body := _player.player_body_node()
-	_expect(_player.character_id == "character_2" and menu.card_status_text("character_2") == "SELECTED" and menu.card_status_text("arcade_ace") == "READY" and menu.subtitle_text() == "CHARACTER: NEW CHALLENGER", "FT22A SELECT moves the badge and the subtitle")
+	_expect(_player.character_id == SLOT_2 and menu.card_status_text(SLOT_2) == "SELECTED" and menu.card_status_text("arcade_ace") == "READY" and menu.subtitle_text() == "CHARACTER: ACE PARTNER", "FT22A SELECT moves the badge and the subtitle")
 	_expect(arms != null and arms != old_arms and arms.get_parent().name == "Rifle" and body != null and body != old_body and body.get_parent() == _player, "FT22A SELECT puts new arms on the rifle and a new body on the player")
 	var file := ConfigFile.new()
-	_expect(file.load(SAVE_PATH) == OK and str(file.get_value("character", "selected_id", "")) == "character_2", "FT22A the pick is saved")
+	_expect(file.load(SAVE_PATH) == OK and str(file.get_value("character", "selected_id", "")) == SLOT_2, "FT22A the pick is saved")
 	menu.select_character("arcade_ace")
-	_expect(_player.character_id == "arcade_ace" and menu.subtitle_text() == "CHARACTER: ARCADE ACE" and menu.card_status_text("arcade_ace") == "SELECTED" and menu.card_select_button("character_2").text == "SELECT", "FT22A Arcade Ace can be picked back")
-	CharacterRoster.path_overrides_for_tests.erase("character_2")
+	_expect(_player.character_id == "arcade_ace" and menu.subtitle_text() == "CHARACTER: ARCADE ACE" and menu.card_status_text("arcade_ace") == "SELECTED" and menu.card_select_button(SLOT_2).text == "SELECT", "FT22A Arcade Ace can be picked back")
+	_hide_slot_2()
 	menu.refresh_cards()
-	_expect(menu.card_status_text("character_2") == CharacterRoster.COMING_SOON_TEXT and menu.card_select_button("character_2").text == "LOCKED" and menu.card_select_button("character_2").disabled, "FT22A removing the files locks slot 2 again")
+	_expect(menu.card_status_text(SLOT_2) == CharacterRoster.COMING_SOON_TEXT and menu.card_select_button(SLOT_2).text == "LOCKED" and menu.card_select_button(SLOT_2).disabled, "FT22A removing the files locks slot 2 again")
 
 
 func _test_settings_and_quit() -> void:
@@ -180,10 +185,10 @@ func _test_play_and_pause() -> void:
 
 func _test_boot() -> void:
 	_use_ace_files()
-	CharacterRoster.save_selected("character_2", SAVE_PATH)
+	CharacterRoster.save_selected(SLOT_2, SAVE_PATH)
 	await _load_arena()
-	_expect(_player.character_id == "character_2" and _player.player_arms_node() != null and _player.player_arms_node().get_parent().name == "Rifle" and _player.player_body_node() != null and _player.player_body_node().get_parent() == _player, "FT22A a saved unlocked slot 2 is the character at startup")
-	CharacterRoster.path_overrides_for_tests.clear()
+	_expect(_player.character_id == SLOT_2 and _player.player_arms_node() != null and _player.player_arms_node().get_parent().name == "Rifle" and _player.player_body_node() != null and _player.player_body_node().get_parent() == _player, "FT22A a saved unlocked slot 2 is the character at startup")
+	_hide_slot_2()
 	await _load_arena()
 	_expect(_player.character_id == "arcade_ace" and _player.player_arms_node() != null, "FT22A a saved slot 2 with no files boots as Arcade Ace with arms")
 
@@ -200,8 +205,12 @@ func _load_arena() -> void:
 		await process_frame
 
 
+func _hide_slot_2() -> void:
+	CharacterRoster.path_overrides_for_tests[SLOT_2] = {"body": MISSING_BODY, "arms": MISSING_ARMS}
+
+
 func _use_ace_files() -> void:
-	CharacterRoster.path_overrides_for_tests["character_2"] = {
+	CharacterRoster.path_overrides_for_tests[SLOT_2] = {
 		"body": PlayerController.PLAYER_BODY_PATH,
 		"arms": PlayerController.PLAYER_ARMS_PATH,
 	}

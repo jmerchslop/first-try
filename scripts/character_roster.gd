@@ -23,12 +23,12 @@ static func all() -> Array:
 			"arms_glb_path": "res://assets/models/characters/player_arms_viewmodel.glb",
 		},
 		{
-			"id": "character_2",
-			"display_name": "NEW CHALLENGER",
-			"tagline": "A new creator is on the way.",
-			"accent_color": Color(0.93, 0.29, 0.6),
-			"body_glb_path": "res://assets/models/characters/character_2_body.glb",
-			"arms_glb_path": "res://assets/models/characters/character_2_arms_viewmodel.glb",
+			"id": "ace_partner",
+			"display_name": "ACE PARTNER",
+			"tagline": "Arcade Ace's trickshot partner.",
+			"accent_color": Color(0.42, 0.62, 1.0),
+			"body_glb_path": "res://assets/models/characters/ace_partner_body.glb",
+			"arms_glb_path": "res://assets/models/characters/ace_partner_arms_viewmodel.glb",
 		},
 	]
 
