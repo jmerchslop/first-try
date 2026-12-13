@@ -8,6 +8,7 @@ signal back_requested
 signal change_character_requested
 
 const PANEL_WIDTH := 1240.0
+const TRICK_LIST_HEIGHT := 360.0
 const GREY := Color("#94A3B8")
 const GOLD := Color("#FDE68A")
 const ONE_HAND_COLOR := Color("#5EEAD4")
@@ -299,6 +300,14 @@ func _build_tricks() -> Control:
 	var heading := _label(22, Color(0.96, 0.97, 0.99))
 	heading.text = "TRICKS"
 	column.add_child(heading)
+	var scroll := ScrollContainer.new()
+	scroll.name = "TrickScroll"
+	scroll.custom_minimum_size = Vector2(420, TRICK_LIST_HEIGHT)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	column.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.add_theme_constant_override("separation", 8)
+	scroll.add_child(list)
 	for id in TrickCatalog.ids():
 		var button := _button("TRICK")
 		button.name = id
@@ -307,7 +316,7 @@ func _build_tricks() -> Control:
 		var captured := id
 		button.pressed.connect(func() -> void: assign_trick(captured))
 		_trick_buttons[id] = button
-		column.add_child(button)
+		list.add_child(button)
 	return column
 
 

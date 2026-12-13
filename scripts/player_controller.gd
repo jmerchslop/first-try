@@ -225,6 +225,7 @@ var _prop_nodes := {}
 var _trick_arms: Node3D
 var _trick_arms_path := ""
 var _left_arm_posed := false
+var _selfie_screen: StandardMaterial3D
 var _pause_tap_clock: float = -1.0
 var _pause_flash_start: float = -1.0
 var _pause_flash_closed: bool = true
@@ -1318,6 +1319,18 @@ func coffee_hold_weight() -> float:
 	return 1.0
 
 
+func left_hold_weight() -> float:
+	if _kit_trick_id == TrickCatalog.COFFEE_SIP:
+		return coffee_hold_weight()
+	if not HeldTricks.is_left_hand(_kit_trick_id) or not ArmHold.has_arm(rifle_arms_skeleton(), "Left"):
+		return 0.0
+	return HeldTricks.hold_weight(_kit_along(_kit_trick_id))
+
+
+func selfie_screen_material() -> StandardMaterial3D:
+	return _selfie_screen
+
+
 func coffee_grip(sk: Skeleton3D) -> Transform3D:
 	return ArmHold.grip_frame(sk, "Left") * Transform3D(Basis.IDENTITY, Vector3(COFFEE_CUP_IN_FIST, 0.0, COFFEE_CUP_ALONG))
 
@@ -2376,7 +2389,7 @@ func _apply_swap_pose() -> void:
 	var look := inspect_dip()
 	_rifle.position = VIEWMODEL_POSITION + Vector3(0.0, -SWAP_DIP_Y_M * dip, 0.0) + INSPECT_POS * look
 	_rifle.rotation_degrees = VIEWMODEL_ROTATION_DEG + Vector3(-SWAP_DIP_PITCH_DEG * dip, 0.0, 0.0) + INSPECT_ROT_DEG * look
-	var hold := coffee_hold_weight()
+	var hold := left_hold_weight()
 	_rifle.position += COFFEE_RIFLE_SAG * hold
 	_rifle.rotation_degrees.z += COFFEE_RIFLE_ROLL_DEG * hold
 	_apply_rifle_visibility()
@@ -2773,6 +2786,8 @@ func _build_kit_props() -> void:
 		props.add_child(prop)
 		_prepare_viewmodel_meshes(prop)
 		_prop_nodes[id] = prop
+		if id == TrickCatalog.SELFIE:
+			_selfie_screen = _screen_material(prop)
 
 
 func _apply_kit_prop_pose() -> void:
@@ -2798,6 +2813,8 @@ func _apply_kit_prop_pose() -> void:
 		var paddles := prop_node(active)
 		_pose_defib(paddles)
 		holding_paddles = _hold_paddles(paddles)
+	elif HeldTricks.is_left_hand(active):
+		holding_left = _pose_left_held(active, prop_node(active))
 	if _left_arm_posed and not holding_left:
 		ArmHold.reset_arm(rifle_arms_skeleton(), "Left")
 		_left_arm_posed = false
@@ -2806,6 +2823,52 @@ func _apply_kit_prop_pose() -> void:
 		if not holding_paddles:
 			ArmHold.reset_arm(trick_arms_skeleton(), "Left")
 			ArmHold.reset_arm(trick_arms_skeleton(), "Right")
+
+
+func _pose_left_held(id: String, prop: Node3D) -> bool:
+	var sk := rifle_arms_skeleton()
+	if prop == null or _camera == null or not ArmHold.has_arm(sk, "Left"):
+		return false
+	var along := _kit_along(id)
+	var weight := HeldTricks.hold_weight(along)
+	var pose := HeldTricks.left_pose(id, along, _kit_trick_clock)
+	var cam := _camera.global_transform
+	var sk_from_cam := sk.global_transform.affine_inverse() * cam
+	var grip := ArmHold.grip_frame(sk, "Left")
+	var hold_hand: Transform3D = sk_from_cam * (pose["fist"] as Transform3D) * grip.affine_inverse()
+	var rest_hand := sk.get_bone_global_rest(sk.find_bone("LeftHand"))
+	var rest_up := sk.get_bone_global_rest(sk.find_bone("LeftUpperArm")).origin
+	var rest_lo := sk.get_bone_global_rest(sk.find_bone("LeftLowerArm")).origin
+	var hand := hold_hand
+	var shoulder_dir := (sk_from_cam.basis * LEFT_SHOULDER_DIR).normalized()
+	if weight < 1.0:
+		var spin := rest_hand.basis.get_rotation_quaternion().slerp(hold_hand.basis.get_rotation_quaternion(), weight)
+		hand = Transform3D(Basis(spin), rest_hand.origin.lerp(hold_hand.origin, weight))
+		shoulder_dir = (rest_up - rest_lo).normalized().slerp(shoulder_dir, weight).normalized()
+	ArmHold.place_hand(sk, "Left", hand, shoulder_dir)
+	_left_arm_posed = true
+	prop.global_transform = cam * (pose["prop"] as Transform3D)
+	HeldTricks.animate_parts(id, prop, along, _kit_trick_clock)
+	if id == TrickCatalog.SELFIE and _selfie_screen != null:
+		_selfie_screen.albedo_color = HeldTricks.selfie_screen_color(along, _kit_trick_clock)
+	return true
+
+
+func _screen_material(prop: Node3D) -> StandardMaterial3D:
+	var screen := prop.get_node_or_null("Screen") as MeshInstance3D
+	if screen == null:
+		return null
+	var base := StandardMaterial3D.new()
+	base.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	base.albedo_color = Color("#0EA5E9")
+	var mat := _viewmodel_material(base) as StandardMaterial3D
+	screen.material_override = mat
+	return mat
+
+
+func _kit_along(id: String) -> float:
+	var duration := TrickCatalog.duration(id)
+	return 0.0 if duration <= 0.0 else clampf(_kit_trick_clock / duration, 0.0, 1.0)
 
 
 func _pose_coffee(prop: Node3D) -> void:
@@ -2952,7 +3015,7 @@ func _kit_lift(id: String, rise_end: float, fall_start: float) -> float:
 
 
 static func kit_prop_viewmodel_from(id: String) -> Node3D:
-	var root_name := "CoffeeSipProp" if id == TrickCatalog.COFFEE_SIP else "DefibPaddlesProp"
+	var root_name := HeldTricks.root_name(id)
 	var path := TrickCatalog.prop_glb_path(id)
 	if path != "" and ResourceLoader.exists(path):
 		var packed := load(path) as PackedScene
@@ -2980,7 +3043,9 @@ static func kit_prop_viewmodel_from(id: String) -> Node3D:
 			imported.free()
 	if id == TrickCatalog.COFFEE_SIP:
 		return _greybox_coffee()
-	return _greybox_defib()
+	if id == TrickCatalog.DEFIB_CHARGE:
+		return _greybox_defib()
+	return HeldTricks.greybox(id)
 
 
 static func _dress_glb_prop(id: String, prop: Node3D) -> void:
@@ -2991,6 +3056,7 @@ static func _dress_glb_prop(id: String, prop: Node3D) -> void:
 		prop.add_child(steam)
 		return
 	if id != TrickCatalog.DEFIB_CHARGE:
+		HeldTricks.dress(id, prop)
 		return
 	var point := prop.get_node_or_null("SparkPoint") as Node3D
 	var at := Vector3.ZERO if point == null else point.position

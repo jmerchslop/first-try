@@ -106,7 +106,7 @@ func _test_kit_rules() -> void:
 	var cycle := CreatorProfile.new()
 	cycle.equipped_kit.assign(FT20A_KIT)
 	_expect(cycle.cycle_kit_slot(0) and cycle.kit_slot(0) == CreatorProfile.TRICK_BACKFLIP and cycle.kit_slot(1) == CreatorProfile.TRICK_FRONTFLIP, "FT20A the cycle turns frontflip into backflip")
-	_expect(cycle.cycle_kit_slot(0) and cycle.kit_slot(0) == "coffee_sip" and cycle.cycle_kit_slot(0) and cycle.kit_slot(0) == "defib_charge" and cycle.cycle_kit_slot(0) and cycle.kit_slot(0) == "", "FT20A the cycle turns backflip into coffee sip, defib charge, then empty")
+	_expect(cycle.cycle_kit_slot(0) and cycle.kit_slot(0) == "coffee_sip" and cycle.cycle_kit_slot(0) and cycle.kit_slot(0) == "defib_charge" and _cycles_to_empty(cycle), "FT20A the cycle turns backflip into coffee sip, defib charge, then empty")
 	_expect(cycle.cycle_kit_slot(0) and cycle.kit_slot(0) == CreatorProfile.TRICK_FRONTFLIP and cycle.kit_slot(1) == "", "FT20A the cycle turns empty back into frontflip")
 	_expect(CreatorProfile.trick_title("frontflip") == "FRONTFLIP" and CreatorProfile.trick_title("backflip") == "BACKFLIP" and CreatorProfile.trick_title("") == "EMPTY", "FT20A trick titles are FRONTFLIP, BACKFLIP, and EMPTY")
 
@@ -442,3 +442,13 @@ func _expect(ok: bool, label: String) -> void:
 	else:
 		_failed += 1
 		print("FAIL ", label)
+
+
+# FT24B: the catalog grew, so walk the cycle until it reaches empty.
+func _cycles_to_empty(profile: CreatorProfile) -> bool:
+	for _i in TrickCatalog.ids().size() + 1:
+		if not profile.cycle_kit_slot(0):
+			return false
+		if profile.kit_slot(0) == "":
+			return true
+	return false

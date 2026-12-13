@@ -20,7 +20,11 @@ const FRONTFLIP := "frontflip"
 const BACKFLIP := "backflip"
 const COFFEE_SIP := "coffee_sip"
 const DEFIB_CHARGE := "defib_charge"
-const ORDER: Array[String] = [FRONTFLIP, BACKFLIP, COFFEE_SIP, DEFIB_CHARGE]
+const FUSHIGI := "fushigi"
+const YOYO := "yoyo"
+const SELFIE := "selfie"
+const AUTOGRAPH := "autograph"
+const ORDER: Array[String] = [FRONTFLIP, BACKFLIP, COFFEE_SIP, DEFIB_CHARGE, FUSHIGI, YOYO, SELFIE, AUTOGRAPH]
 
 const TRICKS := {
 	FRONTFLIP: {
@@ -58,6 +62,42 @@ const TRICKS := {
 		"duration_sec": 1.15,
 		"preferred_killcam_pov": POV_THIRD,
 		"prop_glb_path": "res://assets/models/props/defib_paddles_prop.glb",
+	},
+	FUSHIGI: {
+		"title": "FUSHIGI",
+		"label": "FUSHIGI",
+		"kind": KIND_PROP,
+		"hand_mode": ONE_HAND,
+		"duration_sec": 1.00,
+		"preferred_killcam_pov": POV_THIRD,
+		"prop_glb_path": "res://assets/models/props/fushigi_ball_prop.glb",
+	},
+	YOYO: {
+		"title": "YOYO",
+		"label": "YOYO",
+		"kind": KIND_PROP,
+		"hand_mode": ONE_HAND,
+		"duration_sec": 0.90,
+		"preferred_killcam_pov": POV_THIRD,
+		"prop_glb_path": "res://assets/models/props/yoyo_prop.glb",
+	},
+	SELFIE: {
+		"title": "SELFIE",
+		"label": "SELFIE",
+		"kind": KIND_PROP,
+		"hand_mode": ONE_HAND,
+		"duration_sec": 0.80,
+		"preferred_killcam_pov": POV_THIRD,
+		"prop_glb_path": "res://assets/models/props/selfie_phone_prop.glb",
+	},
+	AUTOGRAPH: {
+		"title": "AUTOGRAPH",
+		"label": "AUTOGRAPH",
+		"kind": KIND_PROP,
+		"hand_mode": ONE_HAND,
+		"duration_sec": 0.90,
+		"preferred_killcam_pov": POV_FIRST,
+		"prop_glb_path": "res://assets/models/props/autograph_marker_prop.glb",
 	},
 }
 

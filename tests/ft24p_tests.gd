@@ -53,12 +53,12 @@ func _test_files() -> void:
 		var path := "res://assets/models/props/%s.glb" % file_name
 		all_there = all_there and ResourceLoader.exists(path) and load(path) is PackedScene
 	_expect(all_there, "FT24P the 7 Batch 2 glbs are in the project and load")
-	_expect(TrickCatalog.ids().size() == 4 and TrickCatalog.ids() == ["frontflip", "backflip", "coffee_sip", "defib_charge"], "FT24P Batch 2 adds no tricks yet")
+	_expect(TrickCatalog.ids().slice(0, 4) == ["frontflip", "backflip", "coffee_sip", "defib_charge"], "FT24P the first four tricks are unchanged")
 	for file_name in BATCH_2_FILES:
 		for id in TrickCatalog.ids():
-			if TrickCatalog.prop_glb_path(id).contains(file_name):
+			if TrickCatalog.prop_glb_path(id).contains(file_name) and not ResourceLoader.exists(TrickCatalog.prop_glb_path(id)):
 				all_there = false
-	_expect(all_there, "FT24P no trick uses a Batch 2 file yet")
+	_expect(all_there, "FT24P every Batch 2 file a trick uses is in the project")
 
 
 func _test_rest() -> void:

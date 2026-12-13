@@ -18,7 +18,7 @@ const TRICK_FRONTFLIP := "frontflip"
 const TRICK_BACKFLIP := "backflip"
 const TRICK_COFFEE_SIP := "coffee_sip"
 const TRICK_DEFIB_CHARGE := "defib_charge"
-const KIT_TRICKS: Array[String] = ["frontflip", "backflip", "coffee_sip", "defib_charge"]
+const KIT_TRICKS: Array[String] = ["frontflip", "backflip", "coffee_sip", "defib_charge", "fushigi", "yoyo", "selfie", "autograph"]
 const DEFAULT_KIT: Array[String] = ["frontflip", "backflip", "coffee_sip", "defib_charge"]
 # A profile saved before the prop tricks. Upgraded once, and only when it is still this kit.
 const FT20A_DEFAULT_KIT: Array[String] = ["frontflip", "backflip", "", ""]

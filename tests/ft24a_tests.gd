@@ -58,7 +58,7 @@ func _run() -> void:
 
 func _test_catalog() -> void:
 	var ids := TrickCatalog.ids()
-	_expect(ids == ["frontflip", "backflip", "coffee_sip", "defib_charge"], "FT24A the catalog order is frontflip, backflip, coffee sip, defib charge")
+	_expect(ids.slice(0, 4) == ["frontflip", "backflip", "coffee_sip", "defib_charge"], "FT24A the catalog order is frontflip, backflip, coffee sip, defib charge")
 	_expect(is_equal_approx(TrickCatalog.LIKES_PER_SECOND, 800.0) and is_equal_approx(TrickCatalog.ONE_HAND_MULT, 1.0) and is_equal_approx(TrickCatalog.TWO_HAND_MULT, 1.7) and TrickCatalog.LIKES_ROUND_TO == 50, "FT24A likes use 800 per second, 1.0 and 1.7, rounded to 50")
 	_expect(TrickCatalog.is_one_hand(TrickCatalog.COFFEE_SIP) and is_equal_approx(TrickCatalog.duration(TrickCatalog.COFFEE_SIP), 0.75) and TrickCatalog.likes(TrickCatalog.COFFEE_SIP) == 600, "FT24A COFFEE SIP is 1H, 0.75 s, and 600 Likes")
 	_expect(TrickCatalog.is_two_hand(TrickCatalog.DEFIB_CHARGE) and is_equal_approx(TrickCatalog.duration(TrickCatalog.DEFIB_CHARGE), 1.15) and TrickCatalog.likes(TrickCatalog.DEFIB_CHARGE) == 1550, "FT24A DEFIB CHARGE is 2H, 1.15 s, and 1,550 Likes")
@@ -77,7 +77,7 @@ func _test_profile() -> void:
 	_expect(fresh.set_kit_slot(2, CreatorProfile.TRICK_FRONTFLIP) and fresh.kit_slot(0) == "coffee_sip" and fresh.kit_slot(2) == "frontflip", "FT24A a duplicate pick swaps the two slots")
 	var cycle := CreatorProfile.new()
 	cycle.equipped_kit.clear()
-	_expect(cycle.cycle_kit_slot(0) and cycle.kit_slot(0) == "frontflip" and cycle.cycle_kit_slot(0) and cycle.kit_slot(0) == "backflip" and cycle.cycle_kit_slot(0) and cycle.kit_slot(0) == "coffee_sip" and cycle.cycle_kit_slot(0) and cycle.kit_slot(0) == "defib_charge" and cycle.cycle_kit_slot(0) and cycle.kit_slot(0) == "", "FT24A the cycle reaches coffee sip and defib charge, then empty")
+	_expect(cycle.cycle_kit_slot(0) and cycle.kit_slot(0) == "frontflip" and cycle.cycle_kit_slot(0) and cycle.kit_slot(0) == "backflip" and cycle.cycle_kit_slot(0) and cycle.kit_slot(0) == "coffee_sip" and cycle.cycle_kit_slot(0) and cycle.kit_slot(0) == "defib_charge" and _cycles_to_empty(cycle), "FT24A the cycle reaches coffee sip and defib charge, then empty")
 	var old := ConfigFile.new()
 	old.set_value("creator", "equipped_kit", PackedStringArray(CreatorProfile.FT20A_DEFAULT_KIT))
 	old.save(PROFILE_PATH)
@@ -150,7 +150,10 @@ func _test_flow() -> void:
 	_expect(_hud.open_kit_tree("menu"), "FT24A KIT & TREE opens from the menu")
 	var tree := _hud.kit_tree()
 	_expect(tree.slot_button(0).text == "SLOT 1   COFFEE SIP" and tree.slot_button(2).text == "SLOT 3   FRONTFLIP" and tree.slot_button(3).text == "SLOT 4   DEFIB CHARGE", "FT24A KIT & TREE shows the slots the kit screen just saved")
-	tree.slot_button(3).pressed.emit()
+	for _i in TrickCatalog.ids().size():
+		tree.slot_button(3).pressed.emit()
+		if profile.kit_slot(3) == "":
+			break
 	_expect(profile.kit_slot(3) == "" and tree.slot_button(3).text == "SLOT 4   EMPTY", "FT24A cycling the defib slot in the tree empties it")
 	_press_panel_kit(tree, KEY_B)
 	menu.play_button().pressed.emit()
@@ -379,3 +382,13 @@ func _expect(ok: bool, label: String) -> void:
 	else:
 		_failed += 1
 		print("FAIL ", label)
+
+
+# FT24B: the catalog grew, so walk the cycle until it reaches empty.
+func _cycles_to_empty(profile: CreatorProfile) -> bool:
+	for _i in TrickCatalog.ids().size() + 1:
+		if not profile.cycle_kit_slot(0):
+			return false
+		if profile.kit_slot(0) == "":
+			return true
+	return false
