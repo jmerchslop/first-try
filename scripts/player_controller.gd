@@ -92,6 +92,37 @@ const KIT_SLOT_BUTTONS: Array[JoyButton] = [JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_
 const FLIP_DURATION_S := 0.60
 const FLIP_RECOVER_S := 0.25
 const FLIP_STEADY_NOD_DEG := 12.0
+# Real prop poses. The greybox path ignores these and keeps the old floating motion.
+const COFFEE_GLB_UPRIGHT_DEG := 90.0
+const COFFEE_GLB_TOP := Vector3(-0.12, -0.06, -0.38)
+const DEFIB_GLB_TOUCH_X := 0.0775
+const DEFIB_GLB_APART_X := 0.20
+const DEFIB_GLB_APART_YAW_DEG := 55.0
+const DEFIB_GLB_TOUCH_YAW_DEG := 90.0
+const DEFIB_GLB_SPARK_RADIUS := 0.03
+const DEFIB_GLB_TOP_Y := -0.14
+const DEFIB_GLB_DEPTH := -0.70
+# Camera space, from the elbow toward a shoulder that sits off screen.
+const LEFT_SHOULDER_DIR := Vector3(-0.35, -0.75, 0.55)
+const RIGHT_SHOULDER_DIR := Vector3(0.35, -0.75, 0.55)
+# Coffee Sip, as fractions of the 0.75 s trick.
+const COFFEE_REACH_END := 0.15
+const COFFEE_RISE_END := 0.40
+const COFFEE_TILT_IN := 0.46
+const COFFEE_TILT_OUT := 0.60
+const COFFEE_LOWER_START := 0.65
+const COFFEE_RETURN_START := 0.85
+const COFFEE_HAND_DOWN := Vector3(-0.10, -0.62, -0.70)
+const COFFEE_HAND_SIP := Vector3(-0.10, -0.10, -0.50)
+const COFFEE_HAND_SIDE := Vector3(1.0, 0.25, -0.6)
+const COFFEE_CUP_IN_FIST := 0.035
+const COFFEE_CUP_ALONG := -0.05
+const COFFEE_SIP_TILT_DEG := 38.0
+const COFFEE_RIFLE_SAG := Vector3(0.0, -0.03, 0.0)
+const COFFEE_RIFLE_ROLL_DEG := -6.0
+const DEFIB_LEFT_ROLL_DEG := -60.0
+const DEFIB_RIGHT_ROLL_DEG := -60.0
+const TRICK_ARMS_NODE := "TrickArms"
 
 signal clip_changed
 signal profile_changed
@@ -191,6 +222,9 @@ var _kit_trick_left := 0.0
 var _kit_trick_clock := 0.0
 var _kit_props: Node3D
 var _prop_nodes := {}
+var _trick_arms: Node3D
+var _trick_arms_path := ""
+var _left_arm_posed := false
 var _pause_tap_clock: float = -1.0
 var _pause_flash_start: float = -1.0
 var _pause_flash_closed: bool = true
@@ -1251,6 +1285,48 @@ func defib_sparking() -> bool:
 	return spark != null and spark.visible
 
 
+func rifle_arms_skeleton() -> Skeleton3D:
+	return _skeleton_under(_arms)
+
+
+func trick_arms_node() -> Node3D:
+	return _trick_arms
+
+
+func trick_arms_skeleton() -> Skeleton3D:
+	return _skeleton_under(_trick_arms)
+
+
+func left_arm_posed() -> bool:
+	return _left_arm_posed
+
+
+func coffee_hold_weight() -> float:
+	if _kit_trick_id != TrickCatalog.COFFEE_SIP:
+		return 0.0
+	var cup := prop_node(TrickCatalog.COFFEE_SIP)
+	if cup == null or not bool(cup.get_meta("from_glb", false)):
+		return 0.0
+	if rifle_arms_skeleton() == null:
+		return 0.0
+	var duration := TrickCatalog.duration(TrickCatalog.COFFEE_SIP)
+	var along := 0.0 if duration <= 0.0 else clampf(_kit_trick_clock / duration, 0.0, 1.0)
+	if along <= COFFEE_REACH_END:
+		return smoothstep(0.0, COFFEE_REACH_END, along) if COFFEE_REACH_END > 0.0 else 1.0
+	if along >= COFFEE_RETURN_START:
+		return 1.0 - smoothstep(COFFEE_RETURN_START, 1.0, along)
+	return 1.0
+
+
+func coffee_grip(sk: Skeleton3D) -> Transform3D:
+	return ArmHold.grip_frame(sk, "Left") * Transform3D(Basis.IDENTITY, Vector3(COFFEE_CUP_IN_FIST, 0.0, COFFEE_CUP_ALONG))
+
+
+func defib_grip(sk: Skeleton3D, side: String) -> Transform3D:
+	var roll := DEFIB_LEFT_ROLL_DEG if side == "Left" else DEFIB_RIGHT_ROLL_DEG
+	return ArmHold.grip_frame(sk, side) * Transform3D(Basis(Vector3(0.0, 0.0, 1.0), deg_to_rad(roll)), Vector3.ZERO)
+
+
 func kit_trick_pressed(id: String) -> bool:
 	if not TrickCatalog.is_prop(id):
 		return false
@@ -1886,7 +1962,7 @@ func _tick_kit_trick(delta: float) -> void:
 	if _kit_trick_left <= 0.0:
 		_finish_kit_trick()
 		return
-	_apply_kit_prop_pose()
+	_apply_swap_pose()
 
 
 func _finish_kit_trick() -> void:
@@ -2300,6 +2376,9 @@ func _apply_swap_pose() -> void:
 	var look := inspect_dip()
 	_rifle.position = VIEWMODEL_POSITION + Vector3(0.0, -SWAP_DIP_Y_M * dip, 0.0) + INSPECT_POS * look
 	_rifle.rotation_degrees = VIEWMODEL_ROTATION_DEG + Vector3(-SWAP_DIP_PITCH_DEG * dip, 0.0, 0.0) + INSPECT_ROT_DEG * look
+	var hold := coffee_hold_weight()
+	_rifle.position += COFFEE_RIFLE_SAG * hold
+	_rifle.rotation_degrees.z += COFFEE_RIFLE_ROLL_DEG * hold
 	_apply_rifle_visibility()
 	_apply_pistol_pose(swap_dip())
 	_apply_gadget_pose()
@@ -2454,6 +2533,8 @@ func apply_character(id: String) -> String:
 	var resolved := CharacterRoster.resolve_id(id)
 	if resolved == character_id and _body != null and is_instance_valid(_body):
 		return resolved
+	_drop_trick_arms()
+	_left_arm_posed = false
 	character_id = resolved
 	_drop_character_node(_arms)
 	_arms = null
@@ -2486,6 +2567,75 @@ func _build_arms() -> void:
 	_rifle.add_child(arms)
 	_prepare_viewmodel_meshes(arms)
 	_arms = arms
+
+
+func _ensure_trick_arms() -> Skeleton3D:
+	if _kit_props == null:
+		return null
+	var path := CharacterRoster.arms_path_for(character_id)
+	if path == "" or not ResourceLoader.exists(path):
+		path = PLAYER_ARMS_PATH
+	if _trick_arms != null and is_instance_valid(_trick_arms) and _trick_arms_path != path:
+		_drop_trick_arms()
+	if _trick_arms == null or not is_instance_valid(_trick_arms):
+		var arms := player_arms_from(path)
+		if arms == null and path != PLAYER_ARMS_PATH:
+			path = PLAYER_ARMS_PATH
+			arms = player_arms_from(path)
+		if arms == null:
+			return null
+		arms.name = TRICK_ARMS_NODE
+		var euler := Vector3(
+			deg_to_rad(VIEWMODEL_ROTATION_DEG.x),
+			deg_to_rad(VIEWMODEL_ROTATION_DEG.y),
+			deg_to_rad(VIEWMODEL_ROTATION_DEG.z)
+		)
+		arms.transform = Transform3D(Basis.from_euler(euler), VIEWMODEL_POSITION) * arms.transform
+		arms.visible = false
+		_kit_props.add_child(arms)
+		_prepare_viewmodel_meshes(arms)
+		_trick_arms = arms
+		_trick_arms_path = path
+	return trick_arms_skeleton()
+
+
+func _drop_trick_arms() -> void:
+	if _trick_arms != null and is_instance_valid(_trick_arms):
+		var parent := _trick_arms.get_parent()
+		if parent != null:
+			parent.remove_child(_trick_arms)
+		_trick_arms.free()
+	_trick_arms = null
+	_trick_arms_path = ""
+
+
+func _hold_paddles(prop: Node3D) -> bool:
+	if prop == null or not bool(prop.get_meta("from_glb", false)) or _camera == null:
+		return false
+	var left := prop.get_node_or_null("PaddleL") as Node3D
+	var right := prop.get_node_or_null("PaddleR") as Node3D
+	if left == null or right == null:
+		return false
+	var sk := _ensure_trick_arms()
+	if sk == null or not ArmHold.has_arm(sk, "Left") or not ArmHold.has_arm(sk, "Right"):
+		return false
+	prop.force_update_transform()
+	left.force_update_transform()
+	right.force_update_transform()
+	var sk_from_cam := sk.global_transform.affine_inverse() * _camera.global_transform
+	for side in ["Left", "Right"]:
+		var paddle := left if side == "Left" else right
+		var grip := defib_grip(sk, side)
+		var hand := sk.global_transform.affine_inverse() * paddle.global_transform * grip.affine_inverse()
+		var shoulder := LEFT_SHOULDER_DIR if side == "Left" else RIGHT_SHOULDER_DIR
+		ArmHold.place_hand(sk, side, hand, (sk_from_cam.basis * shoulder).normalized())
+	return true
+
+
+func _skeleton_under(root_node: Node) -> Skeleton3D:
+	if root_node == null or not is_instance_valid(root_node):
+		return null
+	return root_node.find_child("Skeleton3D", true, false) as Skeleton3D
 
 
 func _build_body() -> void:
@@ -2636,10 +2786,26 @@ func _apply_kit_prop_pose() -> void:
 		if node == null:
 			continue
 		node.visible = show and str(id) == active
+	var holding_left := false
+	var holding_paddles := false
 	if active == TrickCatalog.COFFEE_SIP:
-		_pose_coffee(prop_node(active))
+		var cup := prop_node(active)
+		if _pose_coffee_in_hand(cup):
+			holding_left = true
+		else:
+			_pose_coffee(cup)
 	elif active == TrickCatalog.DEFIB_CHARGE:
-		_pose_defib(prop_node(active))
+		var paddles := prop_node(active)
+		_pose_defib(paddles)
+		holding_paddles = _hold_paddles(paddles)
+	if _left_arm_posed and not holding_left:
+		ArmHold.reset_arm(rifle_arms_skeleton(), "Left")
+		_left_arm_posed = false
+	if _trick_arms != null:
+		_trick_arms.visible = holding_paddles and show
+		if not holding_paddles:
+			ArmHold.reset_arm(trick_arms_skeleton(), "Left")
+			ArmHold.reset_arm(trick_arms_skeleton(), "Right")
 
 
 func _pose_coffee(prop: Node3D) -> void:
@@ -2659,31 +2825,118 @@ func _pose_defib(prop: Node3D) -> void:
 	if prop == null:
 		return
 	var lift := _kit_lift(TrickCatalog.DEFIB_CHARGE, 0.20, 0.85)
-	prop.position = Vector3(0.0, lerpf(-0.46, -0.15, lift), -0.42)
+	var from_glb := bool(prop.get_meta("from_glb", false))
+	if from_glb:
+		prop.position = Vector3(0.0, lerpf(-0.70, DEFIB_GLB_TOP_Y, lift), DEFIB_GLB_DEPTH)
+	else:
+		prop.position = Vector3(0.0, lerpf(-0.46, -0.15, lift), -0.42)
 	prop.rotation = Vector3.ZERO
-	var duration := TrickCatalog.duration(TrickCatalog.DEFIB_CHARGE)
-	var along := 0.0 if duration <= 0.0 else clampf(_kit_trick_clock / duration, 0.0, 1.0)
-	var together := 0.0
-	if along > 0.30 and along < 0.80:
-		together = smoothstep(0.30, 0.80, along)
-	elif along >= 0.80:
-		together = 1.0
-	var spread := lerpf(0.20, 0.055, together)
+	var together := _defib_together()
 	var rub := 0.0
 	if together > 0.0:
 		rub = sin(TAU * 9.0 * _kit_trick_clock) * 0.018
-	var left := prop.get_node_or_null("Paddle_Left") as Node3D
-	var right := prop.get_node_or_null("Paddle_Right") as Node3D
-	if left != null:
-		left.position = Vector3(-spread, rub, 0.0)
-		left.rotation_degrees = Vector3(0.0, 70.0, 0.0)
-	if right != null:
-		right.position = Vector3(spread, -rub, 0.0)
-		right.rotation_degrees = Vector3(0.0, -70.0, 0.0)
+	if from_glb:
+		_pose_defib_glb(prop, together, rub)
+	else:
+		var spread := lerpf(0.20, 0.055, together)
+		var left := prop.get_node_or_null("Paddle_Left") as Node3D
+		var right := prop.get_node_or_null("Paddle_Right") as Node3D
+		if left != null:
+			left.position = Vector3(-spread, rub, 0.0)
+			left.rotation_degrees = Vector3(0.0, 70.0, 0.0)
+		if right != null:
+			right.position = Vector3(spread, -rub, 0.0)
+			right.rotation_degrees = Vector3(0.0, -70.0, 0.0)
 	var spark := prop.get_node_or_null("Spark") as Node3D
 	if spark != null:
 		var tick := int(floor(_kit_trick_clock * 30.0))
 		spark.visible = together > 0.9 and (tick % 3) != 2
+
+
+func _pose_defib_glb(prop: Node3D, together: float, rub: float) -> void:
+	var spread := lerpf(DEFIB_GLB_APART_X, DEFIB_GLB_TOUCH_X, together)
+	var yaw := lerpf(DEFIB_GLB_APART_YAW_DEG, DEFIB_GLB_TOUCH_YAW_DEG, together)
+	var meet := prop.get_node_or_null("SparkPoint") as Node3D
+	var meet_z := 0.0 if meet == null else meet.position.z
+	var depth := lerpf(0.0, meet_z, together)
+	var left := prop.get_node_or_null("PaddleL") as Node3D
+	var right := prop.get_node_or_null("PaddleR") as Node3D
+	if left != null:
+		left.position = Vector3(-spread, rub, depth)
+		left.rotation_degrees = Vector3(0.0, -yaw, 0.0)
+	if right != null:
+		right.position = Vector3(spread, -rub, depth)
+		right.rotation_degrees = Vector3(0.0, yaw, 0.0)
+
+
+func _defib_together() -> float:
+	var duration := TrickCatalog.duration(TrickCatalog.DEFIB_CHARGE)
+	var along := 0.0 if duration <= 0.0 else clampf(_kit_trick_clock / duration, 0.0, 1.0)
+	if along <= 0.30:
+		return 0.0
+	if along >= 0.80:
+		return 1.0
+	return smoothstep(0.30, 0.80, along)
+
+
+func _pose_coffee_in_hand(prop: Node3D) -> bool:
+	if prop == null or not bool(prop.get_meta("from_glb", false)) or _camera == null:
+		return false
+	var sk := rifle_arms_skeleton()
+	if sk == null or not ArmHold.has_arm(sk, "Left"):
+		return false
+	var duration := TrickCatalog.duration(TrickCatalog.COFFEE_SIP)
+	var along := 0.0 if duration <= 0.0 else clampf(_kit_trick_clock / duration, 0.0, 1.0)
+	var cup_target := _coffee_cup_target(along)
+	var sk_from_cam := sk.global_transform.affine_inverse() * _camera.global_transform
+	var hand_target := sk_from_cam * cup_target * coffee_grip(sk).affine_inverse()
+	var weight := coffee_hold_weight()
+	var hand_index := sk.find_bone("LeftHand")
+	var rest_hand := sk.get_bone_global_rest(hand_index)
+	var hand := hand_target
+	var upper := sk.get_bone_global_rest(sk.find_bone("LeftUpperArm")).origin
+	var lower := sk.get_bone_global_rest(sk.find_bone("LeftLowerArm")).origin
+	var rest_dir := (upper - lower).normalized()
+	var want_dir := (sk_from_cam.basis * LEFT_SHOULDER_DIR).normalized()
+	var shoulder_dir := want_dir
+	if weight < 1.0:
+		var spin := rest_hand.basis.get_rotation_quaternion().slerp(hand_target.basis.get_rotation_quaternion(), weight)
+		hand = Transform3D(Basis(spin), rest_hand.origin.lerp(hand_target.origin, weight))
+		shoulder_dir = rest_dir.lerp(want_dir, weight).normalized()
+	ArmHold.place_hand(sk, "Left", hand, shoulder_dir)
+	_left_arm_posed = true
+	if along < COFFEE_REACH_END or along > COFFEE_RETURN_START:
+		prop.global_transform = _camera.global_transform * cup_target
+	else:
+		prop.global_transform = sk.global_transform * ArmHold.hand_pose(sk, "Left") * coffee_grip(sk)
+	var steam := prop.get_node_or_null("Steam") as Node3D
+	if steam != null:
+		steam.position = Vector3(0.0, 0.0, -(0.09 + _kit_trick_clock * 0.12))
+	return true
+
+
+func _coffee_cup_target(along: float) -> Transform3D:
+	var pos := COFFEE_HAND_DOWN
+	if along < COFFEE_REACH_END:
+		pos = COFFEE_HAND_DOWN
+	elif along < COFFEE_RISE_END:
+		pos = COFFEE_HAND_DOWN.lerp(COFFEE_HAND_SIP, smoothstep(COFFEE_REACH_END, COFFEE_RISE_END, along))
+	elif along < COFFEE_LOWER_START:
+		pos = COFFEE_HAND_SIP
+	elif along < COFFEE_RETURN_START:
+		pos = COFFEE_HAND_SIP.lerp(COFFEE_HAND_DOWN, smoothstep(COFFEE_LOWER_START, COFFEE_RETURN_START, along))
+	var tilt_in := smoothstep(COFFEE_RISE_END, COFFEE_TILT_IN, along)
+	var tilt_out := 1.0 - smoothstep(COFFEE_TILT_OUT, COFFEE_LOWER_START, along)
+	var tilt := deg_to_rad(COFFEE_SIP_TILT_DEG) * tilt_in * tilt_out
+	var lid := Vector3(0.0, cos(tilt), sin(tilt))
+	var z_axis := -lid
+	var x_raw := Vector3(COFFEE_HAND_SIDE.x, COFFEE_HAND_SIDE.y, 0.0)
+	if x_raw.length_squared() < 0.0001:
+		x_raw = Vector3.RIGHT
+	x_raw = x_raw.normalized()
+	var y_axis := z_axis.cross(x_raw).normalized()
+	var x_axis := y_axis.cross(z_axis).normalized()
+	return Transform3D(Basis(x_axis, y_axis, z_axis), pos)
 
 
 func _kit_lift(id: String, rise_end: float, fall_start: float) -> float:
@@ -2705,13 +2958,45 @@ static func kit_prop_viewmodel_from(id: String) -> Node3D:
 		var packed := load(path) as PackedScene
 		if packed != null:
 			var imported := packed.instantiate()
+			var inner := imported.get_node_or_null(root_name) as Node3D
+			if inner == null and imported.name == root_name and imported is Node3D:
+				inner = imported as Node3D
+			if inner == null:
+				inner = imported.find_child(root_name, true, false) as Node3D
+			if inner != null:
+				if inner != imported:
+					inner.owner = null
+					var parent := inner.get_parent()
+					if parent != null:
+						parent.remove_child(inner)
+					imported.free()
+				inner.transform = Transform3D.IDENTITY
+				inner.set_meta("from_glb", true)
+				_dress_glb_prop(id, inner)
+				return inner
 			if imported is Node3D:
-				imported.name = root_name
+				(imported as Node3D).name = root_name
 				return imported as Node3D
 			imported.free()
 	if id == TrickCatalog.COFFEE_SIP:
 		return _greybox_coffee()
 	return _greybox_defib()
+
+
+static func _dress_glb_prop(id: String, prop: Node3D) -> void:
+	if id == TrickCatalog.COFFEE_SIP:
+		var steam := _coffee_steam()
+		steam.rotation_degrees.x = -90.0
+		steam.position = Vector3(0.0, 0.0, -0.09)
+		prop.add_child(steam)
+		return
+	if id != TrickCatalog.DEFIB_CHARGE:
+		return
+	var point := prop.get_node_or_null("SparkPoint") as Node3D
+	var at := Vector3.ZERO if point == null else point.position
+	var spark := _kit_sphere("Spark", DEFIB_GLB_SPARK_RADIUS, Color("#22D3EE"), at)
+	spark.visible = false
+	prop.add_child(spark)
 
 
 static func _greybox_coffee() -> Node3D:
@@ -2722,15 +3007,20 @@ static func _greybox_coffee() -> Node3D:
 	var lid := _kit_cylinder("Lid", 0.048, 0.048, 0.012, "#2B2420", Vector3(0.0, 0.07, 0.0))
 	lid.add_child(_kit_cylinder("Lid_Spout", 0.012, 0.012, 0.018, "#2B2420", Vector3(0.02, 0.012, 0.0)))
 	root.add_child(lid)
+	var steam := _coffee_steam()
+	steam.position = Vector3(0.0, 0.09, 0.0)
+	root.add_child(steam)
+	return root
+
+
+static func _coffee_steam() -> Node3D:
 	var steam := Node3D.new()
 	steam.name = "Steam"
-	steam.position = Vector3(0.0, 0.09, 0.0)
 	var puff := Color(1.0, 1.0, 1.0, 0.35)
 	steam.add_child(_kit_sphere("Steam_1", 0.012, puff, Vector3(0.0, 0.02, 0.0)))
 	steam.add_child(_kit_sphere("Steam_2", 0.010, Color(1.0, 1.0, 1.0, 0.28), Vector3(0.012, 0.05, 0.0)))
 	steam.add_child(_kit_sphere("Steam_3", 0.008, Color(1.0, 1.0, 1.0, 0.22), Vector3(-0.01, 0.08, 0.0)))
-	root.add_child(steam)
-	return root
+	return steam
 
 
 static func _greybox_defib() -> Node3D:
