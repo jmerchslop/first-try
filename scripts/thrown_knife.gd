@@ -1,12 +1,13 @@
 class_name ThrownKnife
 extends Node3D
 
-## A thrown knife. It arcs, sticks in the first thing it hits, and never hurts anything.
+## A thrown knife. It arcs and sticks. A knife the player threw kills a standing dummy. A knife with no thrower stays harmless.
 
 enum State { FLYING, STUCK, LOST }
 
 const SPEED_MPS := 28.0
 const STICK_DEPTH_M := 0.06
+const HIT_RADIUS_M := 0.15
 const MAX_FLIGHT_S := 4.0
 const MAX_RANGE_M := 150.0
 const WORLD_PATH := "res://assets/models/gadgets/throwing_knife_world.glb"
@@ -16,6 +17,8 @@ const WORLD_MASK := 1
 var velocity := Vector3.ZERO
 var hit_point := Vector3.ZERO
 var hit_name := ""
+var thrower: PlayerController = null
+var killed_name := ""
 var _state: State = State.FLYING
 var _flight_s := 0.0
 var _travelled := 0.0
@@ -74,6 +77,8 @@ func step(delta: float) -> void:
 		if _exclude.is_valid():
 			query.exclude = [_exclude]
 		var hit := world.direct_space_state.intersect_ray(query)
+		if _try_target_kill(start, end, hit):
+			return
 		if not hit.is_empty():
 			_stick(hit)
 			return
@@ -87,6 +92,73 @@ func step(delta: float) -> void:
 
 func _physics_process(delta: float) -> void:
 	step(delta)
+
+
+func _try_target_kill(start: Vector3, end: Vector3, world_hit: Dictionary) -> bool:
+	if thrower == null or not is_instance_valid(thrower):
+		return false
+	var tree := get_tree()
+	if tree == null:
+		return false
+	var best_along := 2.0
+	var best_point := Vector3.ZERO
+	var best_dummy: TargetDummy = null
+	for node in tree.get_nodes_in_group("targets"):
+		if not node is TargetDummy or (node as TargetDummy).is_down():
+			continue
+		var dummy := node as TargetDummy
+		var shape_node := dummy.get_node_or_null("CollisionShape3D") as CollisionShape3D
+		if shape_node == null or not shape_node.shape is CapsuleShape3D:
+			continue
+		var capsule := shape_node.shape as CapsuleShape3D
+		var half := capsule.height * 0.5 - capsule.radius
+		var cap_a := shape_node.to_global(Vector3(0.0, -half, 0.0))
+		var cap_b := shape_node.to_global(Vector3(0.0, half, 0.0))
+		var points := Geometry3D.get_closest_points_between_segments(start, end, cap_a, cap_b)
+		if points.size() < 2:
+			continue
+		var on_step: Vector3 = points[0]
+		if on_step.distance_to(points[1]) > capsule.radius + HIT_RADIUS_M:
+			continue
+		var along := _along_step(start, end, on_step)
+		if along < best_along:
+			best_along = along
+			best_point = on_step
+			best_dummy = dummy
+	if best_dummy == null:
+		return false
+	if not world_hit.is_empty():
+		var collider := world_hit.get("collider") as Object
+		var standing_dummy := collider is TargetDummy and not (collider as TargetDummy).is_down()
+		if not standing_dummy:
+			var wall_at := world_hit.get("position") as Vector3
+			if _along_step(start, end, wall_at) + 0.001 < best_along:
+				return false
+	if not thrower.knife_hit_target(best_dummy):
+		return false
+	_stick_in_target(best_dummy, best_point)
+	return true
+
+
+func _along_step(start: Vector3, end: Vector3, point: Vector3) -> float:
+	var span := end - start
+	var length_sq := span.length_squared()
+	if length_sq < 0.0000001:
+		return 0.0
+	return (point - start).dot(span) / length_sq
+
+
+func _stick_in_target(dummy: TargetDummy, point: Vector3) -> void:
+	hit_point = point
+	global_position = point
+	hit_name = dummy.name
+	killed_name = dummy.name
+	_aim_along(velocity)
+	velocity = Vector3.ZERO
+	_state = State.STUCK
+	var mesh := dummy.get_node_or_null("Mesh")
+	if mesh is Node3D:
+		reparent(mesh, true)
 
 
 func _stick(hit: Dictionary) -> void:

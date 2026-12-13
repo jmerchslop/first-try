@@ -65,6 +65,9 @@ const LABEL_1080 := "1080+"
 const LABEL_NO_SCOPE := "NO-SCOPE"
 const LABEL_QUICKSCOPE := "QUICKSCOPE"
 const LABEL_HARD_SCOPE := "HARD-SCOPE"
+# FT19A starter value for Box Score, the knife kill is the finisher in place of the scope.
+const KNIFE_KILL_BASE := 500
+const LABEL_KNIFE_KILL := "KNIFE KILL"
 
 var _chain: PackedStringArray = PackedStringArray()
 var _live_idx: int = -1
@@ -134,6 +137,18 @@ func settle_kill(kills: int, ads_held: bool, ads_hold_s: float) -> void:
 	_scope_id = classify_scope(ads_held, ads_hold_s)
 	_scope_base = _base_for(_scope_id)
 	_aim_bonus = _pending_aim_bonus
+	_pending_aim_bonus = AIM_BONUS_NONE
+	_settled = true
+
+
+func settle_knife_kill() -> void:
+	if _settled:
+		return
+	_live_idx = -1
+	_kills = 1
+	_scope_id = LABEL_KNIFE_KILL
+	_scope_base = KNIFE_KILL_BASE
+	_aim_bonus = AIM_BONUS_NONE
 	_pending_aim_bonus = AIM_BONUS_NONE
 	_settled = true
 
@@ -519,5 +534,7 @@ func _base_for(id: String) -> int:
 			return QUICKSCOPE_BASE
 		LABEL_HARD_SCOPE:
 			return HARD_SCOPE_BASE
+		LABEL_KNIFE_KILL:
+			return KNIFE_KILL_BASE
 		_:
 			return 0

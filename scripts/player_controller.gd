@@ -122,6 +122,8 @@ var _gadget_spent := false
 var _throw_lock_left := 0.0
 var _fire_latched := false
 var _thrown: ThrownKnife
+var _replay_knife: Node3D
+var _live_knife_shown := false
 var _killcam := KillcamRecorder.new()
 var _run := LikeQuotaRun.new()
 var _hit_stop_left := 0.0
@@ -380,7 +382,41 @@ func _spawn_thrown_knife() -> void:
 	get_parent().add_child(knife)
 	var forward := -_camera.global_transform.basis.z
 	knife.launch(_camera.global_position, forward, _gravity, get_rid())
+	knife.thrower = self
 	_thrown = knife
+
+
+func thrown_knife_node() -> ThrownKnife:
+	if _thrown != null and is_instance_valid(_thrown):
+		return _thrown
+	return null
+
+
+func replay_knife_node() -> Node3D:
+	return _replay_knife
+
+
+func knife_hit_target(dummy: TargetDummy) -> bool:
+	if not _booted or dummy == null or dummy.is_down():
+		return false
+	if _clip.state == ClipState.State.LANDED or _clip.round_over:
+		return false
+	var airborne := _clip.state == ClipState.State.AIRBORNE
+	dummy.mark_hit()
+	_clip.register_kill_shot(1)
+	_hold_drain()
+	_cancel_inspect()
+	close_pause_flash()
+	_tricks.set_airborne(airborne)
+	_tricks.settle_knife_kill()
+	if quota_run_enabled():
+		_run.resolve_kill(likes())
+	last_shot_kill_names = PackedStringArray([dummy.name])
+	confirmed_hits_serial += 1
+	_kill_downs = PackedStringArray([dummy.name])
+	_pending_kill_record = true
+	clip_changed.emit()
+	return true
 
 
 func _free_thrown_knife() -> void:
@@ -1051,6 +1087,11 @@ func start_replay() -> bool:
 	_replay_kill_index = _find_replay_kill_index()
 	_replay_marked_upto = -1
 	_replaying = true
+	_ensure_replay_knife()
+	_live_knife_shown = false
+	if _thrown != null and is_instance_valid(_thrown):
+		_live_knife_shown = _thrown.visible
+		_thrown.visible = false
 	_restore_targets()
 	if _replay_index >= 0 and _replay_index < _replay_frames.size():
 		_present_replay_frame(_replay_index)
@@ -1078,6 +1119,10 @@ func stop_replay() -> void:
 	for frame in played:
 		_mark_frame_downs(frame)
 	_live_pose = {}
+	if _replay_knife != null:
+		_replay_knife.visible = false
+	if _thrown != null and is_instance_valid(_thrown):
+		_thrown.visible = _live_knife_shown
 	clip_changed.emit()
 
 
@@ -1141,6 +1186,10 @@ func _blend_replay_frame(current: Dictionary, nxt: Dictionary, frac: float) -> v
 	_blend_recorded_node(_pistol, current, nxt, "pistol", frac)
 	if current.has("gadget") and nxt.has("gadget"):
 		_blend_recorded_node(_gadget, current, nxt, "gadget", frac)
+	if _replaying and _replay_knife != null and bool(current.get("knife_on", false)) and bool(nxt.get("knife_on", false)):
+		var from_knife: Transform3D = current["knife"]
+		var to_knife: Transform3D = nxt["knife"]
+		_replay_knife.global_transform = from_knife.interpolate_with(to_knife, frac)
 	force_update_transform()
 
 
@@ -1210,6 +1259,9 @@ func _capture_killcam_frame() -> Dictionary:
 			frame["tape_on"] = _tricks.has_trick()
 		frame["chain"] = _tricks.chain_text()
 		frame["math"] = _tricks.math_text()
+	var knife_live := _thrown != null and is_instance_valid(_thrown) and _thrown.state() != ThrownKnife.State.LOST and _thrown.is_inside_tree()
+	frame["knife_on"] = knife_live
+	frame["knife"] = _thrown.global_transform if knife_live else Transform3D.IDENTITY
 	return frame
 
 
@@ -1232,7 +1284,23 @@ func _apply_replay_frame(frame: Dictionary) -> void:
 	if _tracer_bounce != null and frame.has("tracer_b"):
 		_tracer_bounce.global_transform = frame["tracer_b"]
 		_tracer_bounce.visible = bool(frame["tracer_b_on"])
+	if _replaying and _replay_knife != null and frame.has("knife_on"):
+		_replay_knife.visible = bool(frame["knife_on"])
+		if bool(frame["knife_on"]) and frame.has("knife"):
+			_replay_knife.global_transform = frame["knife"]
 	force_update_transform()
+
+
+func _ensure_replay_knife() -> void:
+	if _replay_knife != null and is_instance_valid(_replay_knife):
+		return
+	var parent := get_parent()
+	if parent == null:
+		return
+	_replay_knife = ThrownKnife.model_from(ThrownKnife.WORLD_PATH)
+	_replay_knife.name = "ReplayKnife"
+	_replay_knife.visible = false
+	parent.add_child(_replay_knife)
 
 
 func _apply_recorded_node(node: Node3D, frame: Dictionary, transform_key: String, visible_key: String) -> void:
