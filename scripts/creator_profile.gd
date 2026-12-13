@@ -16,8 +16,13 @@ const FEATHER_FALL_GRAVITY := 0.85
 const SLOT_COUNT := 4
 const TRICK_FRONTFLIP := "frontflip"
 const TRICK_BACKFLIP := "backflip"
-const KIT_TRICKS: Array[String] = ["frontflip", "backflip"]
-const DEFAULT_KIT: Array[String] = ["frontflip", "backflip", "", ""]
+const TRICK_COFFEE_SIP := "coffee_sip"
+const TRICK_DEFIB_CHARGE := "defib_charge"
+const KIT_TRICKS: Array[String] = ["frontflip", "backflip", "coffee_sip", "defib_charge"]
+const DEFAULT_KIT: Array[String] = ["frontflip", "backflip", "coffee_sip", "defib_charge"]
+# A profile saved before the prop tricks. Upgraded once, and only when it is still this kit.
+const FT20A_DEFAULT_KIT: Array[String] = ["frontflip", "backflip", "", ""]
+const KIT_VERSION := 2
 const NODE_WALLBANG_1 := "wallbang_1"
 const NODE_RICOCHET_1 := "ricochet_1"
 const NODE_HANGTIME_1 := "hangtime_1"
@@ -167,9 +172,11 @@ func set_kit_slot(index: int, trick_id: String) -> bool:
 
 
 func cycle_kit_slot(index: int) -> bool:
-	var order: Array[String] = [TRICK_FRONTFLIP, TRICK_BACKFLIP, ""]
+	var order: Array[String] = []
+	order.assign(TrickCatalog.ids())
+	order.append("")
 	var current := kit_slot(index)
-	var next_id := TRICK_FRONTFLIP
+	var next_id := order[0]
 	for step in order.size():
 		if order[step] == current:
 			next_id = order[(step + 1) % order.size()]
@@ -178,11 +185,7 @@ func cycle_kit_slot(index: int) -> bool:
 
 
 static func trick_title(id: String) -> String:
-	if id == TRICK_FRONTFLIP:
-		return "FRONTFLIP"
-	if id == TRICK_BACKFLIP:
-		return "BACKFLIP"
-	return "EMPTY"
+	return TrickCatalog.title(id)
 
 
 func is_wallbang_unlocked() -> bool:
@@ -205,6 +208,7 @@ func save_to_path(path: String) -> bool:
 	file.set_value(SECTION, "skill_points_bought", skill_points_bought)
 	file.set_value(SECTION, "unlocked_nodes", PackedStringArray(unlocked_nodes))
 	file.set_value(SECTION, "equipped_kit", PackedStringArray(equipped_kit))
+	file.set_value(SECTION, "kit_version", KIT_VERSION)
 	return file.save(path) == OK
 
 
@@ -216,6 +220,9 @@ func load_from_path(path: String) -> bool:
 	skill_points_bought = clampi(int(file.get_value(SECTION, "skill_points_bought", 0)), 0, POINT_CAP)
 	unlocked_nodes = _clean_nodes(_as_strings(file.get_value(SECTION, "unlocked_nodes", PackedStringArray())))
 	equipped_kit = _clean_kit(_as_strings(file.get_value(SECTION, "equipped_kit", PackedStringArray(DEFAULT_KIT))))
+	var version := int(file.get_value(SECTION, "kit_version", 0))
+	if version < KIT_VERSION and _same_kit(equipped_kit, FT20A_DEFAULT_KIT):
+		equipped_kit = _copy_default_kit()
 	return true
 
 
@@ -262,6 +269,15 @@ func _as_strings(value: Variant) -> PackedStringArray:
 		for item in value:
 			packed.append(str(item))
 	return packed
+
+
+func _same_kit(kit: Array, expected: Array) -> bool:
+	if kit.size() != expected.size():
+		return false
+	for index in kit.size():
+		if str(kit[index]) != str(expected[index]):
+			return false
+	return true
 
 
 func _copy_default_kit() -> Array[String]:

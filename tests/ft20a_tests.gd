@@ -5,6 +5,8 @@ extends SceneTree
 const PROFILE_PATH := "user://ft20a_profile.cfg"
 const ROUND_PATH := "user://ft20a_roundtrip.cfg"
 const BAD_PATH := "user://ft20a_bad.cfg"
+# FT24A moved the shipped default to four tricks. These checks keep the FT20A two-flip kit.
+const FT20A_KIT: Array[String] = ["frontflip", "backflip", "", ""]
 
 var _passed := 0
 var _failed := 0
@@ -54,7 +56,7 @@ func _test_constants() -> void:
 	_expect(CreatorProfile.POINT_CAP == 6 and costs == 40500 and CreatorProfile.RESET_FEE_PER_POINT == 500, "FT20A the cap is 6, points 2 through 6 cost 40500, and a reset is 500 each")
 	_expect(CreatorProfile.POINT_COSTS[0] <= LikeQuotaRun.quota_for(1) and is_equal_approx(CreatorProfile.FEATHER_FALL_GRAVITY, 0.85), "FT20A the first point costs no more than clip 1 and Feather Fall is 0.85")
 	var kit := CreatorProfile.DEFAULT_KIT
-	_expect(CreatorProfile.SLOT_COUNT == 4 and kit.size() == 4 and kit[0] == "frontflip" and kit[1] == "backflip" and kit[2] == "" and kit[3] == "", "FT20A the kit starts with frontflip, backflip, and two empty slots")
+	_expect(CreatorProfile.SLOT_COUNT == 4 and kit.size() == 4 and kit[0] == "frontflip" and kit[1] == "backflip" and kit[2] == "coffee_sip" and kit[3] == "defib_charge", "FT20A the kit starts with frontflip, backflip, coffee sip, and defib charge")
 	_expect(not PlayerController.DEV_DROP_KEYS, "FT20A the drop keys stay off")
 	var leaked := ""
 	for action in InputMap.get_actions():
@@ -96,13 +98,15 @@ func _test_points() -> void:
 
 func _test_kit_rules() -> void:
 	var profile := CreatorProfile.new()
+	profile.equipped_kit.assign(FT20A_KIT)
 	_expect(profile.set_kit_slot(2, CreatorProfile.TRICK_FRONTFLIP) and profile.kit_slot(0) == "" and profile.kit_slot(2) == CreatorProfile.TRICK_FRONTFLIP, "FT20A moving frontflip to slot 3 empties slot 1")
 	var swap := CreatorProfile.new()
 	_expect(swap.set_kit_slot(0, CreatorProfile.TRICK_BACKFLIP) and swap.kit_slot(0) == CreatorProfile.TRICK_BACKFLIP and swap.kit_slot(1) == CreatorProfile.TRICK_FRONTFLIP, "FT20A a duplicate pick swaps the two slots")
 	_expect(not profile.set_kit_slot(4, CreatorProfile.TRICK_FRONTFLIP) and not profile.set_kit_slot(0, "spin"), "FT20A slot 5 and an unknown trick are refused")
 	var cycle := CreatorProfile.new()
+	cycle.equipped_kit.assign(FT20A_KIT)
 	_expect(cycle.cycle_kit_slot(0) and cycle.kit_slot(0) == CreatorProfile.TRICK_BACKFLIP and cycle.kit_slot(1) == CreatorProfile.TRICK_FRONTFLIP, "FT20A the cycle turns frontflip into backflip")
-	_expect(cycle.cycle_kit_slot(0) and cycle.kit_slot(0) == "", "FT20A the cycle turns backflip into empty")
+	_expect(cycle.cycle_kit_slot(0) and cycle.kit_slot(0) == "coffee_sip" and cycle.cycle_kit_slot(0) and cycle.kit_slot(0) == "defib_charge" and cycle.cycle_kit_slot(0) and cycle.kit_slot(0) == "", "FT20A the cycle turns backflip into coffee sip, defib charge, then empty")
 	_expect(cycle.cycle_kit_slot(0) and cycle.kit_slot(0) == CreatorProfile.TRICK_FRONTFLIP and cycle.kit_slot(1) == "", "FT20A the cycle turns empty back into frontflip")
 	_expect(CreatorProfile.trick_title("frontflip") == "FRONTFLIP" and CreatorProfile.trick_title("backflip") == "BACKFLIP" and CreatorProfile.trick_title("") == "EMPTY", "FT20A trick titles are FRONTFLIP, BACKFLIP, and EMPTY")
 
@@ -118,6 +122,7 @@ func _test_save_load() -> void:
 	saved.buy_skill_point()
 	saved.unlock_node(CreatorProfile.NODE_WALLBANG_1)
 	saved.unlock_node(CreatorProfile.NODE_HANGTIME_1)
+	saved.equipped_kit.assign(FT20A_KIT)
 	saved.set_kit_slot(3, CreatorProfile.TRICK_BACKFLIP)
 	_expect(saved.save_to_path(ROUND_PATH), "FT20A the profile writes")
 	var loaded := CreatorProfile.new()
@@ -217,6 +222,7 @@ func _test_feather() -> void:
 
 
 func _test_kit_keys() -> void:
+	_player.creator_profile().equipped_kit.assign(FT20A_KIT)
 	await _airborne(4)
 	_press_key(KEY_E)
 	_press_key(KEY_C)
@@ -239,7 +245,7 @@ func _test_kit_keys() -> void:
 	await _expect_flip(true, "FT20A key 2 frontflips after the slots swap")
 	await _until_can_flip()
 	profile.equipped_kit.clear()
-	profile.equipped_kit.assign(CreatorProfile.DEFAULT_KIT)
+	profile.equipped_kit.assign(FT20A_KIT)
 	await _airborne(4)
 	_press_pad(JOY_BUTTON_DPAD_UP)
 	await _expect_flip(true, "FT20A D-pad Up runs slot 1")
@@ -264,7 +270,7 @@ func _test_panel() -> void:
 	profile.skill_points_bought = 0
 	profile.unlocked_nodes.clear()
 	profile.equipped_kit.clear()
-	profile.equipped_kit.assign(CreatorProfile.DEFAULT_KIT)
+	profile.equipped_kit.assign(FT20A_KIT)
 	_player.save_profile()
 	_press_hud(KEY_B)
 	var panel := _hud.kit_tree()

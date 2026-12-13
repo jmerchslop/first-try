@@ -66,6 +66,7 @@ var _kit_from := ""
 var _main_menu: MainMenuPanel
 var _main_menu_button: Button
 var _warm_up: WarmUpMode
+var _pre_run: PreRunPanel
 var _settings_from_menu := false
 var _menu_hid: Array[CanvasItem] = []
 var _tape: VBoxContainer
@@ -95,6 +96,7 @@ func _ready() -> void:
 	_ensure_picker()
 	_ensure_kit_tree()
 	_ensure_main_menu()
+	_ensure_pre_run()
 	_build_killcam_overlay()
 	call_deferred("_startup_main_menu")
 	_refresh_banner()
@@ -487,6 +489,7 @@ func _process(delta: float) -> void:
 	_ensure_picker()
 	_ensure_kit_tree()
 	_ensure_main_menu()
+	_ensure_pre_run()
 	if _main_menu != null and _main_menu.is_open():
 		return
 	if _warm_up != null and _warm_up.is_active():
@@ -790,6 +793,13 @@ func _startup_main_menu() -> void:
 
 
 func _on_menu_play() -> void:
+	if _player != null and _player.progression_enabled() and _main_menu != null and _main_menu.is_open():
+		open_pre_run()
+		return
+	_start_run_from_menu()
+
+
+func _start_run_from_menu() -> void:
 	if _main_menu != null:
 		_main_menu.close_menu()
 	_show_play_hud()
@@ -797,6 +807,52 @@ func _on_menu_play() -> void:
 		get_tree().paused = false
 		if DisplayServer.get_name() != "headless":
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func open_pre_run() -> bool:
+	if _main_menu == null or not _main_menu.is_open():
+		return false
+	_ensure_pre_run()
+	if _pre_run == null:
+		return false
+	_main_menu.visible = false
+	get_tree().paused = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_pre_run.open_panel()
+	return true
+
+
+func _on_pre_run_back() -> void:
+	if _main_menu == null:
+		return
+	_main_menu.visible = true
+	_main_menu.show_title()
+
+
+func _on_pre_run_change_character() -> void:
+	if _main_menu == null:
+		return
+	_main_menu.visible = true
+	_main_menu.show_characters()
+
+
+func pre_run_panel() -> PreRunPanel:
+	return _pre_run
+
+
+func pre_run_visible() -> bool:
+	return _pre_run != null and _pre_run.is_open()
+
+
+func _ensure_pre_run() -> void:
+	if _pre_run != null or _player == null:
+		return
+	_pre_run = PreRunPanel.new()
+	add_child(_pre_run)
+	_pre_run.setup(_player)
+	_pre_run.drop_in_requested.connect(_start_run_from_menu)
+	_pre_run.back_requested.connect(_on_pre_run_back)
+	_pre_run.change_character_requested.connect(_on_pre_run_change_character)
 
 
 func _on_menu_kit() -> void:
@@ -827,7 +883,7 @@ func _show_play_hud() -> void:
 
 
 func _menu_keeps(child: Node) -> bool:
-	return child == _main_menu or child == _pause or child == _picker or child == _kit_tree
+	return child == _main_menu or child == _pause or child == _picker or child == _kit_tree or child == _pre_run
 
 
 func _return_to_menu_from_settings() -> void:

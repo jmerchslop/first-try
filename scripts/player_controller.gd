@@ -186,6 +186,11 @@ var _flip_offset: float = 0.0
 var _flip_steady: bool = false
 var _flip_twist_deg: float = 0.0
 var _flip_recover_left: float = 0.0
+var _kit_trick_id := ""
+var _kit_trick_left := 0.0
+var _kit_trick_clock := 0.0
+var _kit_props: Node3D
+var _prop_nodes := {}
 var _pause_tap_clock: float = -1.0
 var _pause_flash_start: float = -1.0
 var _pause_flash_closed: bool = true
@@ -229,6 +234,7 @@ func _ready() -> void:
 	_build_body()
 	_build_pistol()
 	_build_gadget()
+	_build_kit_props()
 	_build_tracer()
 	FirstTrySettings.live.settings_changed.connect(_on_settings_changed)
 	_on_settings_changed()
@@ -293,7 +299,7 @@ func is_ads() -> bool:
 
 
 func set_ads_held(held: bool) -> void:
-	if held and _weapon_pistol:
+	if held and (_weapon_pistol or kit_trick_two_hand()):
 		return
 	if held != _ads:
 		_ads_hold_s = 0.0
@@ -318,6 +324,8 @@ func apply_yaw_degrees(delta_deg: float) -> void:
 
 func inspect_pressed() -> void:
 	if get_tree() != null and get_tree().paused:
+		return
+	if kit_trick_active():
 		return
 	if gadget_out():
 		return
@@ -379,7 +387,7 @@ func throw_knife() -> void:
 		return
 	if not gadget_ready() or _gadget_spent:
 		return
-	if _ads or is_flipping():
+	if _ads or is_flipping() or kit_trick_active():
 		return
 	if _clip.state == ClipState.State.LANDED or _clip.round_over:
 		return
@@ -455,6 +463,8 @@ func _free_thrown_knife() -> void:
 
 func gadget_pressed() -> void:
 	if not _booted or (get_tree() != null and get_tree().paused):
+		return
+	if kit_trick_active():
 		return
 	if _ads or inspect_running() or _swap_left_s > 0.0 or _weapon_pistol or is_flipping():
 		return
@@ -546,6 +556,8 @@ func _accept_swap_press() -> bool:
 
 func swap_pressed() -> void:
 	if get_tree() != null and get_tree().paused:
+		return
+	if kit_trick_active():
 		return
 	if gadget_out():
 		return
@@ -728,6 +740,7 @@ func teleport_to_drop(index: int) -> void:
 	stop_replay()
 	_clear_flip()
 	_clear_gadget()
+	_clear_kit_trick()
 	_free_thrown_knife()
 	_gadget_spent = false
 	_throw_lock_left = 0.0
@@ -805,7 +818,7 @@ func fire_sniper() -> bool:
 		return false
 	if inspect_fire_locked():
 		return false
-	if flip_fire_locked() or gadget_fire_locked():
+	if flip_fire_locked() or gadget_fire_locked() or kit_trick_fire_locked():
 		return false
 	if warm_up_active:
 		return _fire_warm_up()
@@ -915,6 +928,7 @@ func enter_warm_up(spot: Transform3D) -> void:
 	_pending_kill_record = false
 	_clear_flip()
 	_clear_gadget()
+	_clear_kit_trick()
 	_free_thrown_knife()
 	_cancel_inspect()
 	_weapon_pistol = false
@@ -1081,6 +1095,7 @@ func _physics_process(delta: float) -> void:
 		return
 	tick_swap(delta)
 	_tick_flip(delta)
+	_tick_kit_trick(delta)
 	_track_yaw(delta)
 	_cooldown = maxf(_cooldown - delta, 0.0)
 	if _kick > 0.0:
@@ -1190,7 +1205,76 @@ func kit_slot_pressed(slot: int) -> bool:
 		return flip_pressed(true)
 	if trick == CreatorProfile.TRICK_BACKFLIP:
 		return flip_pressed(false)
+	if TrickCatalog.is_prop(trick):
+		return kit_trick_pressed(trick)
 	return false
+
+
+func kit_trick_active() -> bool:
+	return _kit_trick_id != ""
+
+
+func kit_trick_id() -> String:
+	return _kit_trick_id
+
+
+func kit_trick_left() -> float:
+	return _kit_trick_left
+
+
+func kit_trick_two_hand() -> bool:
+	return kit_trick_active() and TrickCatalog.is_two_hand(_kit_trick_id)
+
+
+func kit_trick_fire_locked() -> bool:
+	return kit_trick_two_hand()
+
+
+func kit_props_node() -> Node3D:
+	return _kit_props
+
+
+func prop_node(id: String) -> Node3D:
+	return _prop_nodes.get(id) as Node3D
+
+
+func prop_visible(id: String) -> bool:
+	var node := prop_node(id)
+	return node != null and node.visible
+
+
+func defib_sparking() -> bool:
+	var prop := prop_node(TrickCatalog.DEFIB_CHARGE)
+	if prop == null or not prop.visible:
+		return false
+	var spark := prop.get_node_or_null("Spark") as Node3D
+	return spark != null and spark.visible
+
+
+func kit_trick_pressed(id: String) -> bool:
+	if not TrickCatalog.is_prop(id):
+		return false
+	if not _booted or (get_tree() != null and get_tree().paused):
+		return false
+	if is_frozen() or warm_up_active:
+		return false
+	if _clip.state != ClipState.State.AIRBORNE or _clip.round_over:
+		return false
+	if kit_trick_active() or is_flipping() or gadget_out():
+		return false
+	if inspect_running() or _swap_left_s > 0.0 or _weapon_pistol:
+		return false
+	_kit_trick_id = id
+	_kit_trick_left = TrickCatalog.duration(id)
+	_kit_trick_clock = 0.0
+	if TrickCatalog.is_two_hand(id):
+		_ads = false
+		_ads_hold_s = 0.0
+		_apply_fov()
+	else:
+		_pay_kit_trick(id)
+	_apply_swap_pose()
+	return true
 
 
 func _resolve_quota_kill() -> void:
@@ -1327,6 +1411,7 @@ func stop_replay() -> void:
 
 
 func _finish_kill_record() -> void:
+	_clear_kit_trick()
 	_pending_kill_record = false
 	_killcam.push(_capture_killcam_frame(), false)
 	_killcam.mark_kill()
@@ -1667,6 +1752,8 @@ func _update_knife_cam(index: int, frac: float) -> void:
 		_pistol.visible = false
 	if _gadget != null:
 		_gadget.visible = false
+	if _kit_props != null:
+		_kit_props.visible = false
 
 
 func _knife_cam_off() -> void:
@@ -1723,6 +1810,8 @@ func flip_fire_locked() -> bool:
 
 func flip_pressed(front: bool) -> bool:
 	if not flips_unlocked():
+		return false
+	if kit_trick_active():
 		return false
 	if _clip.state != ClipState.State.AIRBORNE or _clip.round_over:
 		return false
@@ -1784,6 +1873,48 @@ func _clear_flip() -> void:
 	_flip_twist_deg = 0.0
 	_flip_recover_left = 0.0
 	_apply_camera_pose()
+
+
+func _tick_kit_trick(delta: float) -> void:
+	if _kit_trick_id == "":
+		return
+	if _clip.state != ClipState.State.AIRBORNE or _clip.round_over:
+		_clear_kit_trick()
+		return
+	_kit_trick_left -= delta
+	_kit_trick_clock += delta
+	if _kit_trick_left <= 0.0:
+		_finish_kit_trick()
+		return
+	_apply_kit_prop_pose()
+
+
+func _finish_kit_trick() -> void:
+	var id := _kit_trick_id
+	var two_hand := TrickCatalog.is_two_hand(id)
+	_kit_trick_id = ""
+	_kit_trick_left = 0.0
+	_kit_trick_clock = 0.0
+	if two_hand:
+		_pay_kit_trick(id)
+	_apply_swap_pose()
+
+
+func _clear_kit_trick() -> void:
+	if _kit_trick_id == "":
+		return
+	_kit_trick_id = ""
+	_kit_trick_left = 0.0
+	_kit_trick_clock = 0.0
+	_apply_swap_pose()
+
+
+func _pay_kit_trick(id: String) -> void:
+	_tricks.set_airborne(true)
+	_take_drain_snap()
+	if _tricks.register_kit_trick(TrickCatalog.label(id)):
+		_commit_trick()
+	clip_changed.emit()
 
 
 func _is_flip_press(event: InputEvent, keycode: Key, button: JoyButton) -> bool:
@@ -1949,7 +2080,7 @@ func _begin_one_way(to_pistol: bool) -> void:
 
 
 func _refresh_ads() -> void:
-	var held := Input.is_action_pressed("ads") and not get_tree().paused and not _weapon_pistol
+	var held := Input.is_action_pressed("ads") and not get_tree().paused and not _weapon_pistol and not kit_trick_two_hand()
 	if held == _ads:
 		return
 	_ads_hold_s = 0.0
@@ -2156,7 +2287,10 @@ func _cancel_inspect() -> void:
 
 
 func _weapon_dip() -> float:
-	return maxf(swap_dip(), gadget_dip())
+	var dip := maxf(swap_dip(), gadget_dip())
+	if kit_trick_two_hand():
+		dip = maxf(dip, 1.0)
+	return dip
 
 
 func _apply_swap_pose() -> void:
@@ -2169,6 +2303,7 @@ func _apply_swap_pose() -> void:
 	_apply_rifle_visibility()
 	_apply_pistol_pose(swap_dip())
 	_apply_gadget_pose()
+	_apply_kit_prop_pose()
 
 
 func _apply_fov() -> void:
@@ -2182,6 +2317,7 @@ func _apply_fov() -> void:
 	_apply_rifle_visibility()
 	_apply_pistol_pose(swap_dip())
 	_apply_gadget_pose()
+	_apply_kit_prop_pose()
 
 
 func _apply_camera_pose() -> void:
@@ -2470,6 +2606,184 @@ func _build_gadget() -> void:
 	_prepare_viewmodel_meshes(knife)
 	_gadget = gadget
 	_apply_gadget_pose()
+
+
+func _build_kit_props() -> void:
+	var props := Node3D.new()
+	props.name = "KitProps"
+	props.visible = false
+	_camera.add_child(props)
+	_kit_props = props
+	_prop_nodes = {}
+	for id in TrickCatalog.ids():
+		if not TrickCatalog.is_prop(id):
+			continue
+		var prop := kit_prop_viewmodel_from(id)
+		prop.visible = false
+		props.add_child(prop)
+		_prepare_viewmodel_meshes(prop)
+		_prop_nodes[id] = prop
+
+
+func _apply_kit_prop_pose() -> void:
+	if _kit_props == null:
+		return
+	var active := _kit_trick_id if TrickCatalog.is_prop(_kit_trick_id) else ""
+	var show := active != "" and not _ads
+	_kit_props.visible = show
+	for id in _prop_nodes.keys():
+		var node := _prop_nodes[id] as Node3D
+		if node == null:
+			continue
+		node.visible = show and str(id) == active
+	if active == TrickCatalog.COFFEE_SIP:
+		_pose_coffee(prop_node(active))
+	elif active == TrickCatalog.DEFIB_CHARGE:
+		_pose_defib(prop_node(active))
+
+
+func _pose_coffee(prop: Node3D) -> void:
+	if prop == null:
+		return
+	var lift := _kit_lift(TrickCatalog.COFFEE_SIP, 0.25, 0.75)
+	var from := Vector3(-0.24, -0.46, -0.44)
+	var to := Vector3(-0.13, -0.11, -0.36)
+	prop.position = from.lerp(to, lift)
+	prop.rotation = Vector3(deg_to_rad(38.0 * lift), 0.0, 0.0)
+	var steam := prop.get_node_or_null("Steam") as Node3D
+	if steam != null:
+		steam.position = Vector3(0.0, 0.09 + _kit_trick_clock * 0.12, 0.0)
+
+
+func _pose_defib(prop: Node3D) -> void:
+	if prop == null:
+		return
+	var lift := _kit_lift(TrickCatalog.DEFIB_CHARGE, 0.20, 0.85)
+	prop.position = Vector3(0.0, lerpf(-0.46, -0.15, lift), -0.42)
+	prop.rotation = Vector3.ZERO
+	var duration := TrickCatalog.duration(TrickCatalog.DEFIB_CHARGE)
+	var along := 0.0 if duration <= 0.0 else clampf(_kit_trick_clock / duration, 0.0, 1.0)
+	var together := 0.0
+	if along > 0.30 and along < 0.80:
+		together = smoothstep(0.30, 0.80, along)
+	elif along >= 0.80:
+		together = 1.0
+	var spread := lerpf(0.20, 0.055, together)
+	var rub := 0.0
+	if together > 0.0:
+		rub = sin(TAU * 9.0 * _kit_trick_clock) * 0.018
+	var left := prop.get_node_or_null("Paddle_Left") as Node3D
+	var right := prop.get_node_or_null("Paddle_Right") as Node3D
+	if left != null:
+		left.position = Vector3(-spread, rub, 0.0)
+		left.rotation_degrees = Vector3(0.0, 70.0, 0.0)
+	if right != null:
+		right.position = Vector3(spread, -rub, 0.0)
+		right.rotation_degrees = Vector3(0.0, -70.0, 0.0)
+	var spark := prop.get_node_or_null("Spark") as Node3D
+	if spark != null:
+		var tick := int(floor(_kit_trick_clock * 30.0))
+		spark.visible = together > 0.9 and (tick % 3) != 2
+
+
+func _kit_lift(id: String, rise_end: float, fall_start: float) -> float:
+	var duration := TrickCatalog.duration(id)
+	var along := 0.0 if duration <= 0.0 else clampf(_kit_trick_clock / duration, 0.0, 1.0)
+	if along <= rise_end:
+		return smoothstep(0.0, rise_end, along) if rise_end > 0.0 else 1.0
+	if along >= fall_start:
+		if fall_start >= 1.0:
+			return 1.0
+		return 1.0 - smoothstep(fall_start, 1.0, along)
+	return 1.0
+
+
+static func kit_prop_viewmodel_from(id: String) -> Node3D:
+	var root_name := "CoffeeSipProp" if id == TrickCatalog.COFFEE_SIP else "DefibPaddlesProp"
+	var path := TrickCatalog.prop_glb_path(id)
+	if path != "" and ResourceLoader.exists(path):
+		var packed := load(path) as PackedScene
+		if packed != null:
+			var imported := packed.instantiate()
+			if imported is Node3D:
+				imported.name = root_name
+				return imported as Node3D
+			imported.free()
+	if id == TrickCatalog.COFFEE_SIP:
+		return _greybox_coffee()
+	return _greybox_defib()
+
+
+static func _greybox_coffee() -> Node3D:
+	var root := Node3D.new()
+	root.name = "CoffeeSipProp"
+	root.add_child(_kit_cylinder("Cup", 0.046, 0.036, 0.13, "#F5F0E6", Vector3.ZERO))
+	root.add_child(_kit_cylinder("Sleeve", 0.048, 0.040, 0.05, "#8B5A2B", Vector3(0.0, -0.01, 0.0)))
+	var lid := _kit_cylinder("Lid", 0.048, 0.048, 0.012, "#2B2420", Vector3(0.0, 0.07, 0.0))
+	lid.add_child(_kit_cylinder("Lid_Spout", 0.012, 0.012, 0.018, "#2B2420", Vector3(0.02, 0.012, 0.0)))
+	root.add_child(lid)
+	var steam := Node3D.new()
+	steam.name = "Steam"
+	steam.position = Vector3(0.0, 0.09, 0.0)
+	var puff := Color(1.0, 1.0, 1.0, 0.35)
+	steam.add_child(_kit_sphere("Steam_1", 0.012, puff, Vector3(0.0, 0.02, 0.0)))
+	steam.add_child(_kit_sphere("Steam_2", 0.010, Color(1.0, 1.0, 1.0, 0.28), Vector3(0.012, 0.05, 0.0)))
+	steam.add_child(_kit_sphere("Steam_3", 0.008, Color(1.0, 1.0, 1.0, 0.22), Vector3(-0.01, 0.08, 0.0)))
+	root.add_child(steam)
+	return root
+
+
+static func _greybox_defib() -> Node3D:
+	var root := Node3D.new()
+	root.name = "DefibPaddlesProp"
+	root.add_child(_defib_paddle("Paddle_Left"))
+	root.add_child(_defib_paddle("Paddle_Right"))
+	var spark := _kit_sphere("Spark", 0.035, Color("#22D3EE"), Vector3(0.0, 0.0, -0.04))
+	spark.visible = false
+	root.add_child(spark)
+	return root
+
+
+static func _defib_paddle(paddle_name: String) -> Node3D:
+	var paddle := Node3D.new()
+	paddle.name = paddle_name
+	paddle.add_child(_knife_box("Plate", Vector3(0.10, 0.10, 0.022), "#B8C2CC", Vector3.ZERO))
+	paddle.add_child(_knife_box("Pad", Vector3(0.07, 0.07, 0.008), "#E5E7EB", Vector3(0.0, 0.0, -0.014)))
+	paddle.add_child(_knife_box("Handle", Vector3(0.028, 0.11, 0.028), "#F59E0B", Vector3(0.0, -0.10, 0.01)))
+	paddle.add_child(_knife_box("Button", Vector3(0.016, 0.012, 0.010), "#DC2626", Vector3(0.0, -0.06, -0.01)))
+	return paddle
+
+
+static func _kit_cylinder(node_name: String, top_r: float, bottom_r: float, height: float, color_html: String, at: Vector3) -> MeshInstance3D:
+	var mesh_instance := MeshInstance3D.new()
+	mesh_instance.name = node_name
+	mesh_instance.position = at
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = top_r
+	mesh.bottom_radius = bottom_r
+	mesh.height = height
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(color_html)
+	mesh.material = mat
+	mesh_instance.mesh = mesh
+	return mesh_instance
+
+
+static func _kit_sphere(node_name: String, radius: float, color: Color, at: Vector3) -> MeshInstance3D:
+	var mesh_instance := MeshInstance3D.new()
+	mesh_instance.name = node_name
+	mesh_instance.position = at
+	var mesh := SphereMesh.new()
+	mesh.radius = radius
+	mesh.height = radius * 2.0
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	if color.a < 0.99:
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mesh.material = mat
+	mesh_instance.mesh = mesh
+	return mesh_instance
 
 
 func _apply_gadget_pose() -> void:

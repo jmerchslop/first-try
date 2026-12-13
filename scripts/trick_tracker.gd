@@ -272,6 +272,13 @@ func register_bounce() -> bool:
 	return true
 
 
+func register_kit_trick(label: String) -> bool:
+	if not _airborne or _settled or TrickCatalog.prop_id_for_label(label) == "":
+		return false
+	_chain.append(label)
+	return true
+
+
 func register_flip(front: bool, twist_deg: float = 0.0) -> bool:
 	if not _airborne or _settled:
 		return false
@@ -453,6 +460,9 @@ func _is_spin(label: String) -> bool:
 
 
 func _category(label: String) -> String:
+	var prop_id := TrickCatalog.prop_id_for_label(label)
+	if prop_id != "":
+		return prop_id
 	if label == LABEL_SWITCHBACK:
 		return "switchback"
 	if label == LABEL_YY:
@@ -493,6 +503,9 @@ func _format_aim_bonus(bonus: float) -> String:
 
 
 func _base_for(id: String) -> int:
+	var prop_id := TrickCatalog.prop_id_for_label(id)
+	if prop_id != "":
+		return TrickCatalog.likes(prop_id)
 	if _is_flip(id):
 		if id.ends_with(" 360"):
 			return FLIP_BASE + FLIP_TWIST_360_BONUS
