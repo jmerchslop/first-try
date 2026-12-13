@@ -6,6 +6,7 @@ extends Control
 signal play_requested
 signal settings_requested
 signal kit_tree_requested
+signal warm_up_requested
 
 const SHADE_WIDTH := 0.42
 const ORBIT_DISTANCE_M := 42.0
@@ -227,9 +228,9 @@ func _build_ui() -> void:
 	_kit = _menu_button("KIT & TREE")
 	_kit.visible = false
 	_kit.pressed.connect(func() -> void: kit_tree_requested.emit())
-	_warm_up = _menu_button("WARM UP - COMING SOON")
-	_warm_up.disabled = true
-	_warm_up.tooltip_text = "Aim drills are coming in a later update."
+	_warm_up = _menu_button("WARM UP")
+	_warm_up.tooltip_text = "30-second aim drills with your real sens, FOV and rifle."
+	_warm_up.pressed.connect(func() -> void: warm_up_requested.emit())
 	_settings = _menu_button("SETTINGS")
 	_settings.pressed.connect(func() -> void: settings_requested.emit())
 	_quit = _menu_button("QUIT")

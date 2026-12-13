@@ -65,6 +65,7 @@ var _kit_tree: KitTreePanel
 var _kit_from := ""
 var _main_menu: MainMenuPanel
 var _main_menu_button: Button
+var _warm_up: WarmUpMode
 var _settings_from_menu := false
 var _menu_hid: Array[CanvasItem] = []
 var _tape: VBoxContainer
@@ -444,6 +445,8 @@ func _sync_flash(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and (event as InputEventKey).echo:
 		return
+	if warm_up_active():
+		return
 	if _handle_killcam_input(event):
 		return
 	if event is InputEventKey:
@@ -485,6 +488,25 @@ func _process(delta: float) -> void:
 	_ensure_kit_tree()
 	_ensure_main_menu()
 	if _main_menu != null and _main_menu.is_open():
+		return
+	if _warm_up != null and _warm_up.is_active():
+		if _play_column != null:
+			_play_column.visible = false
+		if _banner != null:
+			_banner.visible = false
+		if _tape != null:
+			_tape.visible = false
+		_scope.visible = _player.is_ads()
+		var warm_view := get_viewport().get_visible_rect()
+		if warm_view != _view_laid_for and warm_view.size.x > 0.0:
+			_view_laid_for = warm_view
+			_layout_scope_marks(64.0, 26.0, 3.0)
+			_layout_crosshair()
+		if _flash > 0.0:
+			_flash -= delta
+			_set_cross_color(Color("#4ADE80"))
+		else:
+			_set_cross_color(Color(0.96, 0.97, 0.98, 0.95))
 		return
 	var picker_on := _picker != null and _picker.is_active()
 	_hint_label.text = HINT_PICKER if picker_on else HINT
@@ -671,7 +693,30 @@ func open_main_menu() -> bool:
 	return go_to_main_menu()
 
 
+func warm_up_mode() -> WarmUpMode:
+	return _warm_up
+
+
+func warm_up_active() -> bool:
+	return _warm_up != null and _warm_up.is_active()
+
+
+func start_warm_up() -> bool:
+	if _main_menu == null or not _main_menu.is_open():
+		return false
+	_ensure_warm_up()
+	if _warm_up == null:
+		return false
+	_main_menu.close_menu()
+	_show_play_hud()
+	get_tree().paused = false
+	_warm_up.enter()
+	return true
+
+
 func go_to_main_menu() -> bool:
+	if _warm_up != null and _warm_up.is_active():
+		_warm_up.leave()
 	_ensure_main_menu()
 	if _main_menu == null or not _main_menu.open_menu():
 		return false
@@ -712,6 +757,15 @@ func play_hud_hidden() -> bool:
 	return true
 
 
+func _ensure_warm_up() -> void:
+	if _warm_up != null or _player == null:
+		return
+	_warm_up = WarmUpMode.new()
+	add_child(_warm_up)
+	_warm_up.setup(_player, self)
+	_warm_up.exit_requested.connect(go_to_main_menu)
+
+
 func _ensure_main_menu() -> void:
 	if _main_menu != null or _player == null:
 		return
@@ -721,6 +775,8 @@ func _ensure_main_menu() -> void:
 	_main_menu.play_requested.connect(_on_menu_play)
 	_main_menu.settings_requested.connect(settings_from_menu)
 	_main_menu.kit_tree_requested.connect(_on_menu_kit)
+	if not _main_menu.warm_up_requested.is_connected(start_warm_up):
+		_main_menu.warm_up_requested.connect(start_warm_up)
 	if _picker != null:
 		_picker.startup_gate = Callable(_main_menu, "wants_startup")
 

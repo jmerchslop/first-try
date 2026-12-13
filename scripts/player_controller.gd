@@ -95,6 +95,7 @@ const FLIP_STEADY_NOD_DEG := 12.0
 
 signal clip_changed
 signal profile_changed
+signal warm_up_shot(collider: Object)
 
 var confirmed_hits_serial: int = 0
 var last_collider_name: String = ""
@@ -105,6 +106,8 @@ var shot_bounced: bool = false
 var last_bounce_point: Vector3 = Vector3.ZERO
 var last_bounce_dir: Vector3 = Vector3.ZERO
 var ladder_release_reason: String = ""
+var warm_up_active := false
+var warm_up_can_fire := false
 
 var _clip := ClipState.new()
 var _camera_pivot: Node3D
@@ -674,6 +677,14 @@ func set_scope_for_test(held: bool, hold_s: float) -> void:
 	_apply_fov()
 
 
+func pitch_radians() -> float:
+	return _pitch
+
+
+func ads_hold_seconds() -> float:
+	return _ads_hold_s
+
+
 func likes() -> int:
 	return _tricks.likes()
 
@@ -796,6 +807,8 @@ func fire_sniper() -> bool:
 		return false
 	if flip_fire_locked() or gadget_fire_locked():
 		return false
+	if warm_up_active:
+		return _fire_warm_up()
 	_hold_drain()
 	_cancel_inspect()
 	close_pause_flash()
@@ -896,6 +909,93 @@ func fire_sniper() -> bool:
 	return true
 
 
+func enter_warm_up(spot: Transform3D) -> void:
+	stop_replay()
+	_hit_stop_left = 0.0
+	_pending_kill_record = false
+	_clear_flip()
+	_clear_gadget()
+	_free_thrown_knife()
+	_cancel_inspect()
+	_weapon_pistol = false
+	_swap_left_s = 0.0
+	_swap_span_s = 0.0
+	_apply_swap_pose()
+	velocity = Vector3.ZERO
+	_kick = 0.0
+	_cooldown = 0.0
+	_ads = false
+	_ads_hold_s = 0.0
+	_fire_latched = true
+	global_transform = spot
+	_pitch = 0.0
+	warm_up_active = true
+	warm_up_can_fire = true
+	_apply_camera_pose()
+	_apply_fov()
+
+
+func warm_up_allow_fire() -> void:
+	warm_up_can_fire = true
+	_cooldown = 0.0
+
+
+func exit_warm_up(restore: Transform3D, pitch: float) -> void:
+	warm_up_active = false
+	warm_up_can_fire = false
+	global_transform = restore
+	_pitch = pitch
+	velocity = Vector3.ZERO
+	_kick = 0.0
+	_cooldown = 0.0
+	_ads = false
+	_ads_hold_s = 0.0
+	_fire_latched = true
+	_apply_camera_pose()
+	_apply_fov()
+
+
+func _fire_warm_up() -> bool:
+	if not warm_up_can_fire or _camera == null:
+		return false
+	var camera_origin := _camera.global_position
+	var forward := -_camera.global_transform.basis.z
+	var direction := shot_direction(forward)
+	_cooldown = FIRE_INTERVAL_S
+	var end := camera_origin + direction * FIRE_RANGE_M
+	var query := PhysicsRayQueryParameters3D.create(camera_origin, end)
+	query.collision_mask = WORLD_MASK
+	query.collide_with_bodies = true
+	query.collide_with_areas = false
+	query.exclude = [get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	var collider: Object = null
+	if not hit.is_empty():
+		end = hit.get("position") as Vector3
+		collider = hit.get("collider") as Object
+	_show_shot_tracers(camera_origin, end)
+	warm_up_shot.emit(collider)
+	_kick = deg_to_rad(VIEW_KICK_DEG)
+	_apply_camera_pose()
+	return true
+
+
+func _tick_warm_up(delta: float) -> void:
+	velocity = Vector3.ZERO
+	_cooldown = maxf(_cooldown - delta, 0.0)
+	if _kick > 0.0:
+		_kick = move_toward(_kick, 0.0, deg_to_rad(VIEW_KICK_RETURN_DEG) * delta)
+		_apply_camera_pose()
+	if _ads:
+		_ads_hold_s += delta
+	if _fire_latched:
+		if not Input.is_action_pressed("fire"):
+			_fire_latched = false
+	elif Input.is_action_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		fire_sniper()
+	_update_tracer(delta)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not _booted or get_tree().paused:
 		return
@@ -914,6 +1014,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			deg_to_rad(PITCH_LIMIT_DEG)
 		)
 		_apply_camera_pose()
+		return
+	if warm_up_active:
 		return
 	if event is InputEventKey and (event as InputEventKey).echo:
 		return
@@ -959,6 +1061,9 @@ func _process(_delta: float) -> void:
 
 func _physics_process(delta: float) -> void:
 	if not _booted or get_tree().paused:
+		return
+	if warm_up_active:
+		_tick_warm_up(delta)
 		return
 	# A kill fired from a test, outside this step, is frozen before the body can move.
 	if _pending_kill_record:

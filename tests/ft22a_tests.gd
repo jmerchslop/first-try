@@ -91,7 +91,7 @@ func _test_flag_on() -> void:
 	_expect(menu.subtitle_text() == "CHARACTER: ARCADE ACE", "FT22A the subtitle names Arcade Ace")
 	_expect(_view_camera() == menu.menu_camera() and menu.menu_camera().name == "MenuCam", "FT22A MenuCam is the viewport camera")
 	_expect(_hud.play_hud_hidden(), "FT22A no other HUD child is visible")
-	_expect(menu.warm_up_button().disabled and menu.warm_up_button().text == "WARM UP - COMING SOON", "FT22A WARM UP is disabled and says COMING SOON")
+	_expect(not menu.warm_up_button().disabled and menu.warm_up_button().text == "WARM UP", "FT22A WARM UP is live and says WARM UP")
 	_expect(not menu.kit_button().visible, "FT22A KIT & TREE is hidden while the skill tree is off")
 	_expect(menu.play_button().text == "PLAY RUN" and menu.characters_button().text == "CHARACTERS" and menu.settings_button().text == "SETTINGS" and menu.quit_button().text == "QUIT", "FT22A the title buttons are PLAY RUN, CHARACTERS, SETTINGS and QUIT")
 	var origin := _player.global_position
