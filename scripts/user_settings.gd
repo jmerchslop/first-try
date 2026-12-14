@@ -16,11 +16,16 @@ const DEFAULT_ADS := 0.80
 const MIN_FOV := 70.0
 const MAX_FOV := 120.0
 const DEFAULT_FOV := 90.0
+const DEFAULT_COMBO_VOLUME := 0.80
+const DEFAULT_COMBO_SET := "a"
+const COMBO_SETS := ["a", "h"]
 
 var mouse_sensitivity: float = DEFAULT_SENS
 var ads_sensitivity_multiplier: float = DEFAULT_ADS
 var fov: float = DEFAULT_FOV
 var steady_flips: bool = false
+var combo_volume: float = DEFAULT_COMBO_VOLUME
+var combo_set: String = DEFAULT_COMBO_SET
 var save_path: String = "user://settings.cfg"
 
 
@@ -58,12 +63,26 @@ func set_steady_flips(value: bool) -> void:
 	save_settings()
 
 
+func set_combo_volume(value: float) -> void:
+	combo_volume = clampf(value, 0.0, 1.0)
+	settings_changed.emit()
+	save_settings()
+
+
+func set_combo_set(value: String) -> void:
+	combo_set = value if COMBO_SETS.has(value) else DEFAULT_COMBO_SET
+	settings_changed.emit()
+	save_settings()
+
+
 func save_settings() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("settings", "mouse_sensitivity", mouse_sensitivity)
 	cfg.set_value("settings", "ads_sensitivity_multiplier", ads_sensitivity_multiplier)
 	cfg.set_value("settings", "fov", fov)
 	cfg.set_value("settings", "steady_flips", steady_flips)
+	cfg.set_value("settings", "combo_volume", combo_volume)
+	cfg.set_value("settings", "combo_set", combo_set)
 	var err := cfg.save(save_path)
 	if err != OK:
 		push_error("Could not save settings to %s (%s)" % [save_path, error_string(err)])
@@ -85,6 +104,9 @@ func load_settings() -> void:
 	)
 	fov = clampf(float(cfg.get_value("settings", "fov", DEFAULT_FOV)), MIN_FOV, MAX_FOV)
 	steady_flips = bool(cfg.get_value("settings", "steady_flips", false))
+	combo_volume = clampf(float(cfg.get_value("settings", "combo_volume", DEFAULT_COMBO_VOLUME)), 0.0, 1.0)
+	var saved_set := str(cfg.get_value("settings", "combo_set", DEFAULT_COMBO_SET))
+	combo_set = saved_set if COMBO_SETS.has(saved_set) else DEFAULT_COMBO_SET
 	settings_changed.emit()
 
 
@@ -93,5 +115,7 @@ func restore_defaults() -> void:
 	ads_sensitivity_multiplier = DEFAULT_ADS
 	fov = DEFAULT_FOV
 	steady_flips = false
+	combo_volume = DEFAULT_COMBO_VOLUME
+	combo_set = DEFAULT_COMBO_SET
 	settings_changed.emit()
 	save_settings()

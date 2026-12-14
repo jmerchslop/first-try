@@ -192,6 +192,8 @@ var _live_pose: Dictionary = {}
 var _pending_kill_record := false
 var _kill_downs: PackedStringArray = PackedStringArray()
 var _tricks := TrickTracker.new()
+var _combo_sounds: ComboSounds
+var _combo_seen: int = 0
 var _last_yaw: float = 0.0
 var _yaw_seeded: bool = false
 var _ads_hold_s: float = 0.0
@@ -273,8 +275,37 @@ func _ready() -> void:
 	_build_gadget()
 	_build_kit_props()
 	_build_tracer()
+	_build_combo_sounds()
 	FirstTrySettings.live.settings_changed.connect(_on_settings_changed)
 	_on_settings_changed()
+
+
+func _build_combo_sounds() -> void:
+	_combo_sounds = ComboSounds.new()
+	_combo_sounds.name = "ComboSounds"
+	add_child(_combo_sounds)
+
+
+func combo_sounds() -> ComboSounds:
+	return _combo_sounds
+
+
+## Used by the Settings menu so I can hear the chosen set and volume.
+func play_combo_preview() -> void:
+	if _combo_sounds != null:
+		_combo_sounds.play_step(1)
+
+
+## One stinger each time a new trick joins the chain. The same trick twice in a row stays silent.
+## This runs before the early returns, so a Bounce or Wallbang that kills on the same frame is heard too.
+func _sync_combo_sound() -> void:
+	var ids := _tricks.chain_ids()
+	var count := ids.size()
+	if count > _combo_seen and _combo_sounds != null:
+		var is_repeat := count >= 2 and ids[count - 1] == ids[count - 2]
+		if not is_repeat:
+			_combo_sounds.play_step(count)
+	_combo_seen = count
 
 
 func boot() -> void:
@@ -1113,6 +1144,7 @@ func _process(_delta: float) -> void:
 func _physics_process(delta: float) -> void:
 	if not _booted or get_tree().paused:
 		return
+	_sync_combo_sound()
 	if warm_up_active:
 		_tick_warm_up(delta)
 		return

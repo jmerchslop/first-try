@@ -30,6 +30,9 @@ var _sens_slider: HSlider
 var _ads_slider: HSlider
 var _fov_slider: HSlider
 var _steady_flips: CheckButton
+var _combo_set: OptionButton
+var _combo_volume_slider: HSlider
+var _combo_volume_label: Label
 var _sens_label: Label
 var _ads_label: Label
 var _fov_label: Label
@@ -1295,9 +1298,15 @@ func _build_pause() -> void:
 	column.add_theme_constant_override("separation", 10)
 	panel.add_child(column)
 
+	var title_row := HBoxContainer.new()
+	title_row.name = "TitleRow"
+	title_row.add_theme_constant_override("separation", 12)
+	column.add_child(title_row)
 	var title := _label(36)
 	title.text = "SETTINGS"
-	column.add_child(title)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_row.add_child(title)
+	_add_combo_controls(title_row)
 
 	_sens_label = _label(22)
 	_sens_slider = _slider(FirstTrySettings.MIN_SENS, FirstTrySettings.MAX_SENS, 0.01)
@@ -1364,6 +1373,9 @@ func _build_pause() -> void:
 	_ads_slider.value_changed.connect(_on_ads_changed)
 	_fov_slider.value_changed.connect(_on_fov_changed)
 	_steady_flips.toggled.connect(_on_steady_flips_toggled)
+	_combo_set.item_selected.connect(_on_combo_set_selected)
+	_combo_volume_slider.value_changed.connect(_on_combo_volume_changed)
+	_combo_volume_slider.drag_ended.connect(_on_combo_volume_released)
 
 
 func _sync_sliders_from_settings() -> void:
@@ -1373,6 +1385,9 @@ func _sync_sliders_from_settings() -> void:
 	_fov_slider.set_value_no_signal(FirstTrySettings.live.fov)
 	if _steady_flips != null and FirstTrySettings.live != null:
 		_steady_flips.set_pressed_no_signal(FirstTrySettings.live.steady_flips)
+	if _combo_set != null and FirstTrySettings.live != null:
+		_combo_set.select(1 if FirstTrySettings.live.combo_set == ComboSounds.SET_METAL else 0)
+		_combo_volume_slider.set_value_no_signal(FirstTrySettings.live.combo_volume)
 	_refresh_slider_labels()
 	_building_ui = false
 
@@ -1404,10 +1419,52 @@ func _on_steady_flips_toggled(pressed: bool) -> void:
 	FirstTrySettings.live.set_steady_flips(pressed)
 
 
+## The combo sound controls sit in the title row, so the Settings panel is no taller and still fits a 720 px window.
+func _add_combo_controls(row: HBoxContainer) -> void:
+	var caption := _label(20)
+	caption.text = "Combo sound"
+	row.add_child(caption)
+	_combo_set = OptionButton.new()
+	_combo_set.name = "ComboSet"
+	_combo_set.add_theme_font_size_override("font_size", 20)
+	_combo_set.add_item("Vinyl scratch")
+	_combo_set.add_item("Metal riff")
+	row.add_child(_combo_set)
+	_combo_volume_slider = _slider(0.0, 1.0, 0.05)
+	_combo_volume_slider.name = "ComboVolume"
+	_combo_volume_slider.custom_minimum_size = Vector2(200, 28)
+	_combo_volume_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(_combo_volume_slider)
+	_combo_volume_label = _label(20)
+	row.add_child(_combo_volume_label)
+
+
+func _on_combo_set_selected(index: int) -> void:
+	if _building_ui or FirstTrySettings.live == null:
+		return
+	FirstTrySettings.live.set_combo_set(ComboSounds.SET_METAL if index == 1 else ComboSounds.SET_SCRATCH)
+	if _player != null:
+		_player.play_combo_preview()
+
+
+func _on_combo_volume_changed(value: float) -> void:
+	if _building_ui or FirstTrySettings.live == null:
+		return
+	FirstTrySettings.live.set_combo_volume(value)
+	_refresh_slider_labels()
+
+
+func _on_combo_volume_released(_changed: bool) -> void:
+	if _player != null:
+		_player.play_combo_preview()
+
+
 func _refresh_slider_labels() -> void:
 	_sens_label.text = "Mouse sensitivity   %.2f deg/pixel    (0.05 – 2.50)" % _sens_slider.value
 	_ads_label.text = "ADS sensitivity   %.2f    (0.20 – 1.50)" % _ads_slider.value
 	_fov_label.text = "FOV   %d    (70 – 120)" % int(_fov_slider.value)
+	if _combo_volume_label != null and _combo_volume_slider != null:
+		_combo_volume_label.text = "%d%%" % roundi(_combo_volume_slider.value * 100.0)
 
 
 func _slider(min_value: float, max_value: float, step: float) -> HSlider:
