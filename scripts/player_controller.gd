@@ -1585,7 +1585,7 @@ func _tick_replay() -> void:
 	_replay_index = replay_index()
 	_present_replay_frame(_replay_index)
 	if _body_anim != null and is_instance_valid(_body_anim) and _pov_body_shown:
-		_body_anim.advance(replay_speed_at(_replay_cursor) / 60.0)
+		_body_anim.advance(replay_speed_at(_replay_cursor) / 60.0, 1.0 / 60.0)
 	_mark_replay_through(_replay_index)
 
 

@@ -25,6 +25,13 @@ var _clip_fade := 1.0
 var _clip_fade_len := BodyPose.BLEND_SEC
 var clip_pose := ""                 # pose whose clip is playing, "" when none
 
+# FT26B: idle breathing, weight shift and head drift laid on top of the pose.
+var idle_enabled := true
+var idle_time := 0.0                # seconds of idle motion so far (real seconds, not slow motion)
+var idle_phase := 0.0               # where in its cycle this body starts (0..1)
+var idle_weight := 0.0              # 0..1, fades toward the current pose's idle amount
+var _idle_undo: Dictionary = {}     # bone index -> rotation before the idle turn was added
+
 
 func setup(body: Node3D, body_key: String) -> void:
 	ready_ok = false
@@ -33,6 +40,10 @@ func setup(body: Node3D, body_key: String) -> void:
 	_clip_tracks = {}
 	clip_pose = ""
 	current = BodyPose.REST
+	_idle_undo = {}
+	idle_time = 0.0
+	idle_weight = 0.0
+	idle_phase = BodyIdle.phase_for(body_key)
 	if body == null:
 		return
 	skeleton = body.find_child("Skeleton3D", true, false) as Skeleton3D
@@ -109,6 +120,7 @@ func target_pose(pose_name: String) -> Array[Quaternion]:
 func set_pose(pose_name: String, blend_sec: float = BodyPose.BLEND_SEC) -> void:
 	if not ready_ok or pose_name == current:
 		return
+	_remove_idle()
 	current = pose_name
 	if clips.has(pose_name):
 		_clip_from = _bone_rotations_now()
@@ -128,9 +140,48 @@ func set_pose(pose_name: String, blend_sec: float = BodyPose.BLEND_SEC) -> void:
 
 
 ## Move the blend or the clip forward. delta is in replay seconds (slow motion slows the blend too).
-func advance(delta: float) -> void:
+## idle_delta is real seconds for the idle motion and its fades, so breathing keeps its pace in slow motion.
+## Leave it out and the idle motion uses delta.
+func advance(delta: float, idle_delta: float = -1.0) -> void:
 	if not ready_ok:
 		return
+	_remove_idle()
+	_advance_pose(delta)
+	_advance_idle(delta if idle_delta < 0.0 else idle_delta)
+
+
+## FT26B: fade the idle weight toward this pose's amount, then add the idle turns on top.
+func _advance_idle(delta: float) -> void:
+	var target := BodyIdle.weight_for_pose(current) if idle_enabled else 0.0
+	if target > idle_weight:
+		# Fading in: wait until the pose has finished blending, so the pose settles first.
+		if not blending():
+			idle_weight = move_toward(idle_weight, target, delta / BodyIdle.FADE_IN_SEC)
+	else:
+		idle_weight = move_toward(idle_weight, target, delta / BodyIdle.FADE_OUT_SEC)
+	idle_time += delta
+	if idle_weight <= 0.0:
+		return
+	var offs := BodyIdle.offsets(idle_time, idle_phase)
+	_idle_undo = BodyIdle.apply(skeleton, offs, smoothstep(0.0, 1.0, idle_weight))
+
+
+## Take last frame's idle turns off, so the pose underneath is exactly the pose again.
+func _remove_idle() -> void:
+	if skeleton == null:
+		_idle_undo = {}
+		return
+	for i in _idle_undo.keys():
+		skeleton.set_bone_pose_rotation(int(i), _idle_undo[i])
+	_idle_undo = {}
+
+
+## True while any idle turn is on the skeleton.
+func idle_active() -> bool:
+	return not _idle_undo.is_empty()
+
+
+func _advance_pose(delta: float) -> void:
 	if clip_pose != "":
 		clip_time += delta
 		_clip_fade = minf(1.0, _clip_fade + delta / _clip_fade_len)
@@ -158,6 +209,9 @@ func blending() -> bool:
 func reset_now() -> void:
 	if not ready_ok:
 		return
+	_remove_idle()
+	idle_weight = 0.0
+	idle_time = 0.0
 	BodyPose.write_pose(skeleton, base)
 	current = BodyPose.REST
 	clip_pose = ""
