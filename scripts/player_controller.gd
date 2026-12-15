@@ -186,6 +186,12 @@ var _pov_body_shown := false
 var _pov_hidden: Array[Node3D] = []
 var _replay_kit_shown := false
 var _lens: LensSignature
+var _screens: PropScreens
+var _handheld_screen_mat: StandardMaterial3D
+var _handheld_live_tex: Texture2D
+var _handheld_showing_snap := false
+var _selfie_showing_photo := false
+var _selfie_was_snapped := false
 var _killcam := KillcamRecorder.new()
 var _run := LikeQuotaRun.new()
 var _profile := CreatorProfile.new()
@@ -1526,6 +1532,7 @@ func stop_replay() -> void:
 	_pov_weight = 0.0
 	_clear_replay_kit()
 	_lens_end()
+	_show_handheld_snap(false)
 	_knife_cam_off()
 	_knife_follow = false
 	_knife_follow_first = -1
@@ -1557,6 +1564,7 @@ func _finish_kill_record() -> void:
 	_pending_kill_record = false
 	_killcam.push(_capture_killcam_frame(), false)
 	_killcam.mark_kill()
+	_take_kill_snapshot()
 	_killcam.pad_hold(KillcamRecorder.POST_KILL_FRAMES)
 	_kill_downs = PackedStringArray()
 	if killcam_auto_enabled() and can_replay():
@@ -1602,6 +1610,7 @@ func _present_replay_frame(index: int) -> void:
 	_apply_replay_kit(frame)
 	_update_pov_cam(index, frac)
 	_update_lens(frame)
+	_update_handheld_replay_screen()
 
 
 func _blend_replay_frame(current: Dictionary, nxt: Dictionary, frac: float) -> void:
@@ -1905,6 +1914,87 @@ func _update_knife_cam(index: int, frac: float) -> void:
 		_gadget.visible = false
 	if _kit_props != null:
 		_kit_props.visible = false
+
+
+func prop_screens() -> PropScreens:
+	return _screens
+
+
+func selfie_shows_photo() -> bool:
+	return _selfie_showing_photo
+
+
+func handheld_shows_snapshot() -> bool:
+	return _handheld_showing_snap
+
+
+func _build_prop_screens() -> void:
+	_screens = PropScreens.new()
+	_screens.name = "PropScreens"
+	add_child(_screens)
+	var env: Environment = null
+	var world := get_world_3d()
+	if world != null:
+		env = world.environment
+	_screens.build_selfie(_body, env)
+	_screens.build_snap(world)
+	var console := prop_node(TrickCatalog.HANDHELD)
+	if console != null:
+		var screen := console.get_node_or_null("Screen") as MeshInstance3D
+		if screen != null and screen.material_override is StandardMaterial3D:
+			_handheld_screen_mat = screen.material_override as StandardMaterial3D
+			_handheld_live_tex = _handheld_screen_mat.albedo_texture
+
+
+func _update_selfie_screen(along: float) -> void:
+	if _screens == null or _selfie_screen == null:
+		return
+	var snapped := along >= HeldTricks.SELFIE_SNAP[0]
+	if snapped and not _selfie_was_snapped:
+		_screens.take_selfie()
+	_selfie_was_snapped = snapped
+	if along >= HeldTricks.SELFIE_SNAP[1] and _screens.selfie_taken:
+		if not _selfie_showing_photo:
+			_selfie_screen.albedo_texture = _screens.selfie_texture()
+			_selfie_showing_photo = true
+		_selfie_screen.albedo_color = Color(1, 1, 1) if not HeldTricks.selfie_flash(along) else Color(1, 1, 1)
+		return
+	if _selfie_showing_photo:
+		_selfie_screen.albedo_texture = null
+		_selfie_showing_photo = false
+	_selfie_screen.albedo_color = HeldTricks.selfie_screen_color(along, _kit_trick_clock)
+
+
+## The phone keeps its photo until the SELFIE trick is over, then goes back to its plain screen.
+func _clear_selfie_photo_when_away() -> void:
+	if not _selfie_showing_photo or _selfie_screen == null:
+		return
+	if _kit_trick_id == TrickCatalog.SELFIE and _kit_props != null and _kit_props.visible:
+		return
+	_selfie_screen.albedo_texture = null
+	_selfie_showing_photo = false
+	_selfie_was_snapped = false
+
+
+func _take_kill_snapshot() -> void:
+	if _screens == null or _camera == null:
+		return
+	_screens.take_snap(_camera)
+
+
+func _update_handheld_replay_screen() -> void:
+	var want := _replaying and _screens != null and _screens.snap_taken and replay_kit_id() == TrickCatalog.HANDHELD
+	_show_handheld_snap(want)
+
+
+func _show_handheld_snap(on: bool) -> void:
+	if _handheld_screen_mat == null or on == _handheld_showing_snap:
+		return
+	_handheld_showing_snap = on
+	if on:
+		_handheld_screen_mat.albedo_texture = _screens.snap_texture()
+	else:
+		_handheld_screen_mat.albedo_texture = _handheld_live_tex
 
 
 func lens_signature() -> LensSignature:
@@ -2714,6 +2804,7 @@ func _apply_swap_pose() -> void:
 	_apply_pistol_pose(swap_dip())
 	_apply_gadget_pose()
 	_apply_kit_prop_pose()
+	_clear_selfie_photo_when_away()
 
 
 func _apply_fov() -> void:
@@ -2873,6 +2964,8 @@ func apply_character(id: String) -> String:
 	_body = null
 	_build_arms()
 	_build_body()
+	if _screens != null:
+		_screens.refresh_selfie_body(_body)
 	return resolved
 
 
@@ -3110,6 +3203,7 @@ func _build_kit_props() -> void:
 			_build_handheld_screen(prop)
 		elif id == TrickCatalog.BLUNT_ROLL:
 			_ember_material = _glow_material(prop)
+	_build_prop_screens()
 
 
 func _apply_kit_prop_pose() -> void:
@@ -3174,7 +3268,7 @@ func _pose_left_held(id: String, prop: Node3D) -> bool:
 	prop.global_transform = cam * (pose["prop"] as Transform3D)
 	HeldTricks.animate_parts(id, prop, along, _kit_trick_clock)
 	if id == TrickCatalog.SELFIE and _selfie_screen != null:
-		_selfie_screen.albedo_color = HeldTricks.selfie_screen_color(along, _kit_trick_clock)
+		_update_selfie_screen(along)
 	return true
 
 
