@@ -902,7 +902,7 @@ func fire_sniper() -> bool:
 		return false
 	if get_tree() != null and get_tree().paused:
 		return false
-	if not _clip.can_fire():
+	if not warm_up_active and not _clip.can_fire():
 		return false
 	if _cooldown > 0.0:
 		return false
