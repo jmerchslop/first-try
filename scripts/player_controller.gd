@@ -185,6 +185,8 @@ var _pov_weight := 0.0
 var _pov_body_shown := false
 var _pov_hidden: Array[Node3D] = []
 var _replay_kit_shown := false
+var _body_anim: BodyAnimator
+var _body_pose := BodyPose.REST
 var _lens: LensSignature
 var _screens: PropScreens
 var _handheld_screen_mat: StandardMaterial3D
@@ -1582,6 +1584,8 @@ func _tick_replay() -> void:
 		return
 	_replay_index = replay_index()
 	_present_replay_frame(_replay_index)
+	if _body_anim != null and is_instance_valid(_body_anim) and _pov_body_shown:
+		_body_anim.advance(replay_speed_at(_replay_cursor) / 60.0)
 	_mark_replay_through(_replay_index)
 
 
@@ -2161,6 +2165,7 @@ func _update_pov_cam(index: int, frac: float) -> void:
 	_show_third_person_body()
 	_hide_viewmodel_for_third()
 	_apply_body_flip(_replay_frame)
+	_update_body_pose(_replay_frame)
 
 
 func _third_person_pose() -> Transform3D:
@@ -2193,6 +2198,7 @@ func _pov_wall_safe(focus: Vector3, wanted: Vector3) -> Vector3:
 func _show_third_person_body() -> void:
 	if _body == null or not is_instance_valid(_body):
 		return
+	_ensure_body_anim()
 	_set_body_shadow_mode(_body, GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
 	_pov_body_shown = true
 
@@ -2228,6 +2234,9 @@ func _hide_viewmodel_for_third() -> void:
 
 
 func _pov_cam_off() -> void:
+	if _body_anim != null and is_instance_valid(_body_anim) and _body_pose != BodyPose.REST:
+		_body_anim.reset_now()
+	_body_pose = BodyPose.REST
 	if _pov_body_shown:
 		_pov_body_shown = false
 		if _body != null and is_instance_valid(_body):
@@ -2251,6 +2260,44 @@ func _pov_cam_off() -> void:
 	elif _camera != null:
 		_camera.make_current()
 	_pov_cam_remembered = null
+
+
+func body_animator() -> BodyAnimator:
+	return _body_anim
+
+
+func body_pose() -> String:
+	return _body_pose
+
+
+func _body_key() -> String:
+	return CharacterRoster.body_path_for(character_id).get_file().get_basename()
+
+
+func _setup_body_anim() -> void:
+	if _body_anim != null and is_instance_valid(_body_anim):
+		_body_anim.queue_free()
+	_body_anim = BodyAnimator.new()
+	_body_anim.name = "BodyAnimator"
+	add_child(_body_anim)
+	_body_anim.setup(_body, _body_key())
+	_body_pose = BodyPose.REST
+
+
+func _ensure_body_anim() -> void:
+	if _body_anim == null or not is_instance_valid(_body_anim):
+		_setup_body_anim()
+
+
+## While the third-person body shows, pick the pose for this replay frame and blend toward it.
+func _update_body_pose(frame: Dictionary) -> void:
+	if _body_anim == null or not is_instance_valid(_body_anim) or not _body_anim.ready_ok:
+		return
+	var want := BodyPose.pose_for_frame(frame)
+	if want == _body_pose:
+		return
+	_body_pose = want
+	_body_anim.set_pose(want)
 
 
 func _knife_cam_off() -> void:
@@ -2964,6 +3011,7 @@ func apply_character(id: String) -> String:
 	_body = null
 	_build_arms()
 	_build_body()
+	_setup_body_anim()
 	if _screens != null:
 		_screens.refresh_selfie_body(_body)
 	return resolved
@@ -3069,6 +3117,7 @@ func _build_body() -> void:
 	add_child(body)
 	_set_shadow_only(body)
 	_body = body
+	_setup_body_anim()
 
 
 func player_arms_node() -> Node3D:
