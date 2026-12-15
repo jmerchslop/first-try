@@ -175,6 +175,16 @@ var _knife_cam_remembered: Camera3D
 var _knife_follow := false
 var _knife_follow_first := -1
 var _knife_cam_poses: Array[Transform3D] = []
+var _pov_cam: Camera3D
+var _pov_cam_on := false
+var _pov_cam_remembered: Camera3D
+var _pov_trick := ""
+var _pov_trick_start := -1
+var _pov_signature := KillcamPov.POV_FIRST
+var _pov_weight := 0.0
+var _pov_body_shown := false
+var _pov_hidden: Array[Node3D] = []
+var _replay_kit_shown := false
 var _killcam := KillcamRecorder.new()
 var _run := LikeQuotaRun.new()
 var _profile := CreatorProfile.new()
@@ -1496,6 +1506,7 @@ func start_replay() -> bool:
 		_thrown.visible = false
 	_restore_targets()
 	_plan_knife_follow()
+	_plan_pov()
 	if _replay_index >= 0 and _replay_index < _replay_frames.size():
 		_present_replay_frame(_replay_index)
 		_mark_replay_through(_replay_index)
@@ -1507,6 +1518,11 @@ func stop_replay() -> void:
 	if not _replaying:
 		return
 	_replaying = false
+	_pov_cam_off()
+	_pov_trick = ""
+	_pov_trick_start = -1
+	_pov_weight = 0.0
+	_clear_replay_kit()
 	_knife_cam_off()
 	_knife_follow = false
 	_knife_follow_first = -1
@@ -1580,6 +1596,8 @@ func _present_replay_frame(index: int) -> void:
 	if _replay_kill_index >= 0 and index >= _replay_kill_index:
 		_apply_kill_tracers()
 	_update_knife_cam(index, frac)
+	_apply_replay_kit(frame)
+	_update_pov_cam(index, frac)
 
 
 func _blend_replay_frame(current: Dictionary, nxt: Dictionary, frac: float) -> void:
@@ -1671,6 +1689,11 @@ func _capture_killcam_frame() -> Dictionary:
 	var knife_live := _thrown != null and is_instance_valid(_thrown) and _thrown.state() != ThrownKnife.State.LOST and _thrown.is_inside_tree()
 	frame["knife_on"] = knife_live
 	frame["knife"] = _thrown.global_transform if knife_live else Transform3D.IDENTITY
+	# Remember the trick that was running, so the killcam can replay it and pick its camera.
+	frame["kit_id"] = _kit_trick_id if TrickCatalog.is_prop(_kit_trick_id) else ""
+	frame["kit_clock"] = _kit_trick_clock
+	frame["flip_id"] = ("frontflip" if _flip_front else "backflip") if is_flipping() else ""
+	frame["flip_offset"] = _flip_offset
 	return frame
 
 
@@ -1678,6 +1701,7 @@ func _apply_replay_frame(frame: Dictionary) -> void:
 	if frame.is_empty():
 		return
 	_replay_frame = frame
+	_reset_pov_body()
 	if frame.has("body"):
 		global_transform = frame["body"]
 	if _camera_pivot != null and frame.has("pivot_x"):
@@ -1877,6 +1901,210 @@ func _update_knife_cam(index: int, frac: float) -> void:
 		_gadget.visible = false
 	if _kit_props != null:
 		_kit_props.visible = false
+
+
+func replay_kit_id() -> String:
+	if not _replaying:
+		return ""
+	return str(_replay_frame.get("kit_id", ""))
+
+
+func pov_trick() -> String:
+	return _pov_trick
+
+
+func pov_signature() -> String:
+	return _pov_signature
+
+
+func pov_weight() -> float:
+	return _pov_weight
+
+
+func pov_cam_active() -> bool:
+	return _pov_cam_on
+
+
+func pov_cam_node() -> Camera3D:
+	return _pov_cam
+
+
+func third_person_body_shown() -> bool:
+	return _pov_body_shown
+
+
+func _plan_pov() -> void:
+	_pov_trick = ""
+	_pov_trick_start = -1
+	_pov_signature = KillcamPov.POV_FIRST
+	_pov_weight = 0.0
+	if _knife_follow or _replay_kill_index < 0:
+		return
+	_pov_trick = KillcamPov.pick_trick(_replay_frames, _replay_kill_index)
+	if _pov_trick == "":
+		return
+	_pov_trick_start = KillcamPov.trick_start(_replay_frames, _replay_kill_index, _pov_trick)
+	_pov_signature = KillcamPov.preferred(_pov_trick)
+
+
+## Shows the recorded prop trick on this replay frame, the way it looked live.
+func _apply_replay_kit(frame: Dictionary) -> void:
+	var id := str(frame.get("kit_id", ""))
+	if id == "" or not TrickCatalog.is_prop(id):
+		_clear_replay_kit()
+		return
+	_kit_trick_id = id
+	_kit_trick_clock = float(frame.get("kit_clock", 0.0))
+	_kit_trick_left = 1.0
+	_replay_kit_shown = true
+	_apply_swap_pose()
+
+
+func _clear_replay_kit() -> void:
+	if not _replay_kit_shown:
+		return
+	_replay_kit_shown = false
+	_kit_trick_id = ""
+	_kit_trick_left = 0.0
+	_kit_trick_clock = 0.0
+	_apply_swap_pose()
+
+
+func _ensure_pov_cam() -> void:
+	if _pov_cam != null and is_instance_valid(_pov_cam):
+		return
+	var parent := get_parent()
+	if parent == null:
+		return
+	_pov_cam = Camera3D.new()
+	_pov_cam.name = "PovCam"
+	_pov_cam.near = 0.05
+	_pov_cam.current = false
+	parent.add_child(_pov_cam)
+
+
+func _update_pov_cam(index: int, frac: float) -> void:
+	if _pov_trick == "" or _knife_follow:
+		_pov_cam_off()
+		return
+	var weight := KillcamPov.third_weight(float(index) + frac, _pov_trick_start, _replay_kill_index, _pov_signature)
+	_pov_weight = weight
+	if weight <= 0.001:
+		_pov_cam_off()
+		return
+	_ensure_pov_cam()
+	if _pov_cam == null or _camera == null:
+		return
+	var eye := _camera.global_transform
+	var wanted := _third_person_pose()
+	# Swing out to the player's right so the turn never passes through the body.
+	var side := global_transform.basis.orthonormalized() * Vector3(KillcamPov.SWING_SIDE_M, KillcamPov.SWING_UP_M, 0.0)
+	var control := eye.origin.lerp(wanted.origin, 0.5) + side
+	var cam_pos := eye.origin.lerp(control, weight).lerp(control.lerp(wanted.origin, weight), weight)
+	var focus := global_position + Vector3.UP * KillcamPov.THIRD_LOOK_UP_M
+	var eye_look := eye.origin + (-eye.basis.z).normalized() * KillcamPov.EYE_LOOK_AHEAD_M
+	var turn := smoothstep(0.0, KillcamPov.TURN_DONE_AT, weight)
+	var look := eye_look.lerp(focus, turn)
+	_pov_cam.global_transform = PlayerController.knife_chase_pose(cam_pos, look)
+	_pov_cam.fov = lerpf(_camera.fov, KillcamPov.THIRD_FOV, weight)
+	if not _pov_cam_on:
+		var viewport := get_viewport()
+		_pov_cam_remembered = viewport.get_camera_3d() if viewport != null else _camera
+		_pov_cam.make_current()
+		_pov_cam_on = true
+	_show_third_person_body()
+	_hide_viewmodel_for_third()
+	_apply_body_flip(_replay_frame)
+
+
+func _third_person_pose() -> Transform3D:
+	var basis := global_transform.basis.orthonormalized()
+	var focus := global_position + Vector3.UP * KillcamPov.THIRD_LOOK_UP_M
+	var wanted := global_position + basis * KillcamPov.third_offset()
+	var cam_pos := _pov_wall_safe(focus, wanted)
+	return PlayerController.knife_chase_pose(cam_pos, focus)
+
+
+func _pov_wall_safe(focus: Vector3, wanted: Vector3) -> Vector3:
+	var world := get_world_3d()
+	if world == null:
+		return wanted
+	var query := PhysicsRayQueryParameters3D.create(focus, wanted)
+	query.collision_mask = WORLD_MASK
+	query.collide_with_bodies = true
+	query.collide_with_areas = false
+	query.exclude = [get_rid()]
+	var hit := world.direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return wanted
+	var hit_pos := hit.get("position") as Vector3
+	var back := focus - hit_pos
+	if back.length() < KillcamPov.WALL_PAD_M:
+		return focus
+	return hit_pos + back.normalized() * KillcamPov.WALL_PAD_M
+
+
+func _show_third_person_body() -> void:
+	if _body == null or not is_instance_valid(_body):
+		return
+	_set_body_shadow_mode(_body, GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+	_pov_body_shown = true
+
+
+func _set_body_shadow_mode(node: Node, mode: GeometryInstance3D.ShadowCastingSetting) -> void:
+	if node is GeometryInstance3D:
+		(node as GeometryInstance3D).cast_shadow = mode
+	for child in node.get_children():
+		_set_body_shadow_mode(child, mode)
+
+
+## A flip turns the camera in first person. In third person the body turns instead, around its middle.
+func _apply_body_flip(frame: Dictionary) -> void:
+	if _body == null or not is_instance_valid(_body):
+		return
+	var angle := float(frame.get("flip_offset", 0.0))
+	var center := Vector3(0.0, KillcamPov.BODY_CENTER_Y, 0.0)
+	var turn := Basis(Vector3.RIGHT, angle)
+	_body.transform = Transform3D(turn, center - turn * center)
+
+
+func _reset_pov_body() -> void:
+	if _body != null and is_instance_valid(_body):
+		_body.transform = Transform3D.IDENTITY
+
+
+func _hide_viewmodel_for_third() -> void:
+	for node in [_rifle, _pistol, _gadget]:
+		if node != null and node.visible:
+			node.visible = false
+			if not _pov_hidden.has(node):
+				_pov_hidden.append(node)
+
+
+func _pov_cam_off() -> void:
+	if _pov_body_shown:
+		_pov_body_shown = false
+		if _body != null and is_instance_valid(_body):
+			_set_shadow_only(_body)
+	var was_hidden := not _pov_hidden.is_empty()
+	_pov_hidden.clear()
+	if was_hidden and _replaying and not _replay_frame.is_empty():
+		# Put the recorded visibility back. A two-hand trick keeps the rifle hidden.
+		_apply_recorded_node(_rifle, _replay_frame, "rifle", "rifle_on")
+		_apply_recorded_node(_pistol, _replay_frame, "pistol", "pistol_on")
+		_apply_recorded_node(_gadget, _replay_frame, "gadget", "gadget_on")
+		_apply_replay_kit(_replay_frame)
+	_reset_pov_body()
+	if not _pov_cam_on:
+		return
+	_pov_cam_on = false
+	if _pov_cam != null and is_instance_valid(_pov_cam):
+		_pov_cam.current = false
+	if _pov_cam_remembered != null and is_instance_valid(_pov_cam_remembered):
+		_pov_cam_remembered.make_current()
+	elif _camera != null:
+		_camera.make_current()
+	_pov_cam_remembered = null
 
 
 func _knife_cam_off() -> void:
