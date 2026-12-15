@@ -282,6 +282,15 @@ static func is_two_hand_held(id: String) -> bool:
 	return TWO_HAND_TRICKS.has(id)
 
 
+# 0 while the blunt is being rolled, 1 while it is at my mouth for the hit.
+static func blunt_hit(t: float) -> float:
+	if t < BLUNT_HIT[0]:
+		return 0.0
+	var into := smoothstep(BLUNT_HIT[0], BLUNT_HIT[1], t)
+	var out := 1.0 - smoothstep(BLUNT_HIT[2], TWO_FALL_START, t)
+	return into * out
+
+
 static func two_lift(t: float) -> float:
 	if t < TWO_RISE_END:
 		return smoothstep(0.0, TWO_RISE_END, t)
@@ -341,11 +350,7 @@ static func two_hand_pose(id: String, t: float, clock: float) -> Dictionary:
 			var right := fist(rpos, basis * Vector3.LEFT + fwd * 0.3, up)
 			return {"left": left, "right": right, "prop": console}
 		BLUNT_ROLL:
-			var hit := 0.0
-			if t >= BLUNT_HIT[0]:
-				var into := smoothstep(BLUNT_HIT[0], BLUNT_HIT[1], t)
-				var out := 1.0 - smoothstep(BLUNT_HIT[2], TWO_FALL_START, t)
-				hit = into * out
+			var hit := blunt_hit(t)
 			var pos := BLUNT_FIST.lerp(BLUNT_MOUTH, hit) + low
 			var index_dir := BLUNT_INDEX.lerp(Vector3(-0.15, -0.1, -1.0), hit).normalized()
 			var right := fist(pos, Vector3(0.0, 1.0, 0.3), index_dir)

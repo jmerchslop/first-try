@@ -103,6 +103,9 @@ const DEFIB_GLB_SPARK_RADIUS := 0.03
 const DEFIB_GLB_TOP_Y := -0.14
 const DEFIB_GLB_DEPTH := -0.70
 # Camera space, from the elbow toward a shoulder that sits off screen.
+## FT26C: the killcam camera has to be this far out of the eyes (0 to 1) before the props leave the
+## first-person arms and go to the body's hands, so the first-person view is left alone at the very start.
+const THIRD_HOLD_FROM := 0.12
 const LEFT_SHOULDER_DIR := Vector3(-0.35, -0.75, 0.55)
 const RIGHT_SHOULDER_DIR := Vector3(0.35, -0.75, 0.55)
 # Coffee Sip, as fractions of the 0.75 s trick.
@@ -245,6 +248,7 @@ var _kit_props: Node3D
 var _prop_nodes := {}
 var _trick_arms: Node3D
 var _trick_arms_path := ""
+var _third_parts: Array = []
 var _left_arm_posed := false
 var _selfie_screen: StandardMaterial3D
 var _ember_material: StandardMaterial3D
@@ -1586,6 +1590,7 @@ func _tick_replay() -> void:
 	_present_replay_frame(_replay_index)
 	if _body_anim != null and is_instance_valid(_body_anim) and _pov_body_shown:
 		_body_anim.advance(replay_speed_at(_replay_cursor) / 60.0, 1.0 / 60.0)
+		_place_props_in_hands()
 	_mark_replay_through(_replay_index)
 
 
@@ -2166,6 +2171,7 @@ func _update_pov_cam(index: int, frac: float) -> void:
 	_hide_viewmodel_for_third()
 	_apply_body_flip(_replay_frame)
 	_update_body_pose(_replay_frame)
+	_update_third_hold()
 
 
 func _third_person_pose() -> Transform3D:
@@ -2234,8 +2240,9 @@ func _hide_viewmodel_for_third() -> void:
 
 
 func _pov_cam_off() -> void:
-	if _body_anim != null and is_instance_valid(_body_anim) and _body_pose != BodyPose.REST:
+	if _body_anim != null and is_instance_valid(_body_anim) and (_body_pose != BodyPose.REST or _body_anim.hold_active()):
 		_body_anim.reset_now()
+	_third_parts = []
 	_body_pose = BodyPose.REST
 	if _pov_body_shown:
 		_pov_body_shown = false
@@ -2264,6 +2271,105 @@ func _pov_cam_off() -> void:
 
 func body_animator() -> BodyAnimator:
 	return _body_anim
+
+
+## FT26C: the props placed on the body's hands for the third-person camera, as [node, side, part in fist].
+func third_hold_parts() -> Array:
+	return _third_parts
+
+
+## FT26C: while the third-person body shows a prop trick, its arms reach the hold and the prop is
+## carried by its hands. The first-person trick arms stay hidden from this camera.
+func _update_third_hold() -> void:
+	if _body_anim == null or not is_instance_valid(_body_anim) or not _body_anim.ready_ok:
+		return
+	var id := _kit_trick_id
+	if _pov_weight < THIRD_HOLD_FROM or not _replay_kit_shown or not TrickCatalog.is_prop(id) or not BodyHold.has_map(id) or _camera == null:
+		_body_anim.clear_hold()
+		_third_parts = []
+		return
+	var data := _first_person_hold(id)
+	if data.is_empty():
+		_body_anim.clear_hold()
+		_third_parts = []
+		return
+	if _trick_arms != null and is_instance_valid(_trick_arms):
+		_trick_arms.visible = false
+	var along := _kit_along(id)
+	var fists := {}
+	var cam_fists: Dictionary = data["fists"]
+	for side in cam_fists.keys():
+		fists[side] = BodyHold.map_fist(id, side, cam_fists[side], along, _body_anim.arm_scale)
+	_body_anim.set_hold(fists)
+	var parts: Array = []
+	for part in data["parts"]:
+		var fist: Transform3D = cam_fists[part[1]]
+		parts.append([part[0], part[1], fist.affine_inverse() * (part[2] as Transform3D)])
+	_third_parts = parts
+
+
+## Where the first-person hands hold the active prop, in camera space: {"fists": {side: fist}, "parts": [[node, side, part]]}.
+## It reads what the first-person code just placed, so the third-person hold follows the same motion.
+func _first_person_hold(id: String) -> Dictionary:
+	var prop := prop_node(id)
+	if prop == null:
+		return {}
+	var along := _kit_along(id)
+	var cam_inv := _camera.global_transform.affine_inverse()
+	var fists := {}
+	var parts: Array = []
+	if id == TrickCatalog.DEFIB_CHARGE:
+		var left := prop.get_node_or_null("PaddleL") as Node3D
+		var right := prop.get_node_or_null("PaddleR") as Node3D
+		if left == null or right == null:
+			return {}
+		var left_cam: Transform3D = cam_inv * left.global_transform
+		var right_cam: Transform3D = cam_inv * right.global_transform
+		var left_roll := Transform3D(Basis(Vector3(0.0, 0.0, 1.0), deg_to_rad(DEFIB_LEFT_ROLL_DEG)), Vector3.ZERO)
+		var right_roll := Transform3D(Basis(Vector3(0.0, 0.0, 1.0), deg_to_rad(DEFIB_RIGHT_ROLL_DEG)), Vector3.ZERO)
+		fists["Left"] = left_cam * left_roll.affine_inverse()
+		fists["Right"] = right_cam * right_roll.affine_inverse()
+		parts = [[prop, "Left", cam_inv * prop.global_transform], [left, "Left", left_cam], [right, "Right", right_cam]]
+	elif id == TrickCatalog.COFFEE_SIP:
+		var cup := _coffee_cup_target(along)
+		var in_fist := Transform3D(Basis.IDENTITY, Vector3(COFFEE_CUP_IN_FIST, 0.0, COFFEE_CUP_ALONG))
+		fists["Left"] = cup * in_fist.affine_inverse()
+		parts = [[prop, "Left", cup]]
+	elif HeldTricks.is_left_hand(id):
+		var pose := HeldTricks.left_pose(id, along, _kit_trick_clock)
+		if pose.is_empty():
+			return {}
+		fists["Left"] = pose["fist"]
+		parts = [[prop, "Left", pose["prop"]]]
+	elif HeldTricks.is_two_hand_held(id):
+		var pose := HeldTricks.two_hand_pose(id, along, _kit_trick_clock)
+		if pose.is_empty():
+			return {}
+		fists["Left"] = pose["left"]
+		fists["Right"] = pose["right"]
+		var carrier := "Right" if id == HeldTricks.BLUNT_ROLL else "Left"
+		parts = [[prop, carrier, pose["prop"]]]
+		var spoon := prop.get_node_or_null("Spoon") as Node3D
+		if spoon != null and pose.has("spoon"):
+			parts.append([spoon, "Right", pose["spoon"]])
+	else:
+		return {}
+	return {"fists": fists, "parts": parts}
+
+
+## Runs after the body animator moved the arms: each prop part goes where its hand really is.
+func _place_props_in_hands() -> void:
+	if _third_parts.is_empty() or _body_anim == null or not is_instance_valid(_body_anim) or _body_anim.skeleton == null:
+		return
+	var fists: Dictionary = _body_anim.hold_fists
+	if fists.is_empty():
+		return
+	var sk_global := _body_anim.skeleton.global_transform
+	for part in _third_parts:
+		var node := part[0] as Node3D
+		if node == null or not is_instance_valid(node) or not fists.has(part[1]):
+			continue
+		node.global_transform = sk_global * (fists[part[1]] as Transform3D) * (part[2] as Transform3D)
 
 
 func body_pose() -> String:

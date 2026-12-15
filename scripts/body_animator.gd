@@ -32,6 +32,20 @@ var idle_phase := 0.0               # where in its cycle this body starts (0..1)
 var idle_weight := 0.0              # 0..1, fades toward the current pose's idle amount
 var _idle_undo: Dictionary = {}     # bone index -> rotation before the idle turn was added
 
+# FT26C: hands that really hold the trick prop. The arms reach a fist target and the fingers close.
+const HOLD_SETTLE_STEPS := 3        # the pose must have stopped blending this many steps before the arms start to move
+var hold_enabled := true
+var hold_weight := 0.0              # 0..1, how much of the hold is on the arms right now
+var hold_fists: Dictionary = {}     # side -> where the fist really is (skeleton space) after the last advance
+var arm_scale := 1.0                # this body's arm length compared with the Arcade Ace body
+var _hold_want: Dictionary = {}     # side -> fist target in hold space (see BodyHold)
+var _hold_last: Dictionary = {}     # the last hold asked for, kept while the arms ease back out of it
+var _settled := 0                   # advance steps in a row with no pose blend running
+var _hold_undo: Dictionary = {}     # bone index -> rotation before the hold was added
+var _hold_sides: Array = []         # sides the hold is moving this frame
+var _fist_rot: Dictionary = {}      # finger bone index -> closed-fist rotation
+var _grip: Dictionary = {}          # side -> fist frame in the hand bone's space (fingers closed)
+
 
 func setup(body: Node3D, body_key: String) -> void:
 	ready_ok = false
@@ -44,6 +58,15 @@ func setup(body: Node3D, body_key: String) -> void:
 	idle_time = 0.0
 	idle_weight = 0.0
 	idle_phase = BodyIdle.phase_for(body_key)
+	hold_weight = 0.0
+	hold_fists = {}
+	_hold_want = {}
+	_hold_last = {}
+	_settled = 0
+	_hold_undo = {}
+	_hold_sides = []
+	_fist_rot = {}
+	_grip = {}
 	if body == null:
 		return
 	skeleton = body.find_child("Skeleton3D", true, false) as Skeleton3D
@@ -54,6 +77,7 @@ func setup(body: Node3D, body_key: String) -> void:
 	for p in BodyPose.POSES:
 		poses[p] = BodyPose.build_pose(skeleton, base, p)
 	BodyPose.write_pose(skeleton, base)
+	_setup_hold()
 	clips = BodyPose.load_clips(body_key)
 	for p in clips.keys():
 		var tracks := _rotation_tracks(clips[p])
@@ -120,6 +144,7 @@ func target_pose(pose_name: String) -> Array[Quaternion]:
 func set_pose(pose_name: String, blend_sec: float = BodyPose.BLEND_SEC) -> void:
 	if not ready_ok or pose_name == current:
 		return
+	_remove_hold()
 	_remove_idle()
 	current = pose_name
 	if clips.has(pose_name):
@@ -145,9 +170,12 @@ func set_pose(pose_name: String, blend_sec: float = BodyPose.BLEND_SEC) -> void:
 func advance(delta: float, idle_delta: float = -1.0) -> void:
 	if not ready_ok:
 		return
+	_remove_hold()
 	_remove_idle()
 	_advance_pose(delta)
-	_advance_idle(delta if idle_delta < 0.0 else idle_delta)
+	var real := delta if idle_delta < 0.0 else idle_delta
+	_advance_idle(real)
+	_advance_hold(real)
 
 
 ## FT26B: fade the idle weight toward this pose's amount, then add the idle turns on top.
@@ -181,6 +209,99 @@ func idle_active() -> bool:
 	return not _idle_undo.is_empty()
 
 
+## FT26C: measure the closed fist once per body, from the imported pose.
+func _setup_hold() -> void:
+	if not BodyHold.has_hands(skeleton):
+		return
+	_fist_rot = BodyHold.fist_rotations(skeleton, base)
+	for side in BodyHold.SIDES:
+		for i in _fist_rot.keys():
+			skeleton.set_bone_pose_rotation(int(i), _fist_rot[i])
+		_grip[side] = BodyHold.grip_frame(skeleton, side)
+	BodyPose.write_pose(skeleton, base)
+	arm_scale = BodyHold.arm_reach(skeleton, "Left") / BodyHold.REFERENCE_REACH
+
+
+## Ask the hands to hold. fists is {"Left": Transform3D, "Right": Transform3D} in hold space
+## (see BodyHold: origin between the shoulders, camera-style axes). A side left out keeps its pose.
+func set_hold(fists: Dictionary) -> void:
+	_hold_want = fists
+	if not fists.is_empty():
+		_hold_last = fists
+
+
+func clear_hold() -> void:
+	_hold_want = {}
+
+
+func hold_active() -> bool:
+	return hold_weight > 0.0 or not _hold_undo.is_empty()
+
+
+## Take last frame's hold off, so the pose underneath is exactly the pose again.
+func _remove_hold() -> void:
+	if skeleton == null:
+		_hold_undo = {}
+		return
+	for i in _hold_undo.keys():
+		skeleton.set_bone_pose_rotation(int(i), _hold_undo[i])
+	_hold_undo = {}
+	_hold_sides = []
+
+
+## The shoulders' middle point, which is the origin of hold space.
+func shoulder_center() -> Vector3:
+	var a := skeleton.get_bone_global_pose(skeleton.find_bone("LeftUpperArm")).origin
+	var b := skeleton.get_bone_global_pose(skeleton.find_bone("RightUpperArm")).origin
+	return (a + b) * 0.5
+
+
+## Reach the fist targets with the arms, close the fingers, and remember where the fists really are.
+## The arms only start to move once the pose has been settled for a few steps (like the idle breathing,
+## the pose gets to finish blending first). Until then the fists are just wherever the hands are, so a
+## prop carried by them never hangs in the air.
+func _advance_hold(delta: float) -> void:
+	_settled = 0 if blending() else _settled + 1
+	var wanted := hold_enabled and not _hold_want.is_empty() and not _grip.is_empty()
+	var go := wanted and (hold_weight > 0.0 or _settled >= HOLD_SETTLE_STEPS)
+	hold_weight = move_toward(hold_weight, 1.0 if go else 0.0, delta / BodyHold.BLEND_SEC)
+	hold_fists = {}
+	if _grip.is_empty():
+		return
+	if hold_weight <= 0.0:
+		if wanted:
+			for side in _hold_want.keys():
+				hold_fists[side] = skeleton.get_bone_global_pose(skeleton.find_bone(str(side) + "Hand")) * (_grip[side] as Transform3D)
+		else:
+			_hold_last = {}
+		return
+	var targets := _hold_want if wanted else _hold_last
+	var w := smoothstep(0.0, 1.0, hold_weight)
+	var center := shoulder_center()
+	for side in targets.keys():
+		var names := BodyHold.hold_bone_names(side)
+		var before := {}
+		for n in names:
+			var i := skeleton.find_bone(n)
+			before[i] = skeleton.get_bone_pose_rotation(i)
+			_hold_undo[i] = before[i]
+		_hold_sides.append(side)
+		for n in BodyHold.finger_bone_names(side):
+			var i := skeleton.find_bone(n)
+			skeleton.set_bone_pose_rotation(i, _fist_rot[i])
+		var target := targets[side] as Transform3D
+		var fist := Transform3D(target.basis, center + target.origin)
+		var hand_target: Transform3D = fist * (_grip[side] as Transform3D).affine_inverse()
+		BodyHold.reach(skeleton, side, hand_target)
+		if w < 1.0:
+			# Parent first, so every bone blends from where the pose had it.
+			for n in names:
+				var i := skeleton.find_bone(n)
+				var full := skeleton.get_bone_pose_rotation(i)
+				skeleton.set_bone_pose_rotation(i, (before[i] as Quaternion).slerp(full, w))
+		hold_fists[side] = skeleton.get_bone_global_pose(skeleton.find_bone(side + "Hand")) * (_grip[side] as Transform3D)
+
+
 func _advance_pose(delta: float) -> void:
 	if clip_pose != "":
 		clip_time += delta
@@ -209,7 +330,13 @@ func blending() -> bool:
 func reset_now() -> void:
 	if not ready_ok:
 		return
+	_remove_hold()
 	_remove_idle()
+	hold_weight = 0.0
+	hold_fists = {}
+	_hold_want = {}
+	_hold_last = {}
+	_settled = 0
 	idle_weight = 0.0
 	idle_time = 0.0
 	BodyPose.write_pose(skeleton, base)
