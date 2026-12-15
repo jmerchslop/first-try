@@ -183,6 +183,7 @@ var _pov_cam_on := false
 var _pov_cam_remembered: Camera3D
 var _pov_trick := ""
 var _pov_trick_start := -1
+var _pov_late_end := -1
 var _pov_signature := KillcamPov.POV_FIRST
 var _pov_weight := 0.0
 var _pov_body_shown := false
@@ -1535,6 +1536,7 @@ func stop_replay() -> void:
 	_pov_cam_off()
 	_pov_trick = ""
 	_pov_trick_start = -1
+	_pov_late_end = -1
 	_pov_weight = 0.0
 	_clear_replay_kit()
 	_lens_end()
@@ -2091,6 +2093,7 @@ func third_person_body_shown() -> bool:
 func _plan_pov() -> void:
 	_pov_trick = ""
 	_pov_trick_start = -1
+	_pov_late_end = -1
 	_pov_signature = KillcamPov.POV_FIRST
 	_pov_weight = 0.0
 	if _knife_follow or _replay_kill_index < 0:
@@ -2100,6 +2103,7 @@ func _plan_pov() -> void:
 		return
 	_pov_trick_start = KillcamPov.trick_start(_replay_frames, _replay_kill_index, _pov_trick)
 	_pov_signature = KillcamPov.preferred(_pov_trick)
+	_pov_late_end = KillcamPov.late_third_end(_replay_frames, _replay_kill_index, _pov_trick)
 
 
 ## Shows the recorded prop trick on this replay frame, the way it looked live.
@@ -2142,7 +2146,7 @@ func _update_pov_cam(index: int, frac: float) -> void:
 	if _pov_trick == "" or _knife_follow:
 		_pov_cam_off()
 		return
-	var weight := KillcamPov.third_weight(float(index) + frac, _pov_trick_start, _replay_kill_index, _pov_signature)
+	var weight := KillcamPov.third_weight(float(index) + frac, _pov_trick_start, _replay_kill_index, _pov_signature, _pov_late_end)
 	_pov_weight = weight
 	if weight <= 0.001:
 		_pov_cam_off()
