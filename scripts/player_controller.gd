@@ -185,6 +185,7 @@ var _pov_weight := 0.0
 var _pov_body_shown := false
 var _pov_hidden: Array[Node3D] = []
 var _replay_kit_shown := false
+var _lens: LensSignature
 var _killcam := KillcamRecorder.new()
 var _run := LikeQuotaRun.new()
 var _profile := CreatorProfile.new()
@@ -1507,6 +1508,7 @@ func start_replay() -> bool:
 	_restore_targets()
 	_plan_knife_follow()
 	_plan_pov()
+	_plan_lens()
 	if _replay_index >= 0 and _replay_index < _replay_frames.size():
 		_present_replay_frame(_replay_index)
 		_mark_replay_through(_replay_index)
@@ -1523,6 +1525,7 @@ func stop_replay() -> void:
 	_pov_trick_start = -1
 	_pov_weight = 0.0
 	_clear_replay_kit()
+	_lens_end()
 	_knife_cam_off()
 	_knife_follow = false
 	_knife_follow_first = -1
@@ -1598,6 +1601,7 @@ func _present_replay_frame(index: int) -> void:
 	_update_knife_cam(index, frac)
 	_apply_replay_kit(frame)
 	_update_pov_cam(index, frac)
+	_update_lens(frame)
 
 
 func _blend_replay_frame(current: Dictionary, nxt: Dictionary, frac: float) -> void:
@@ -1901,6 +1905,58 @@ func _update_knife_cam(index: int, frac: float) -> void:
 		_gadget.visible = false
 	if _kit_props != null:
 		_kit_props.visible = false
+
+
+func lens_signature() -> LensSignature:
+	return _lens
+
+
+func lens_signed() -> bool:
+	return _lens != null and _lens.is_showing()
+
+
+func _ensure_lens() -> void:
+	if _lens != null and is_instance_valid(_lens):
+		return
+	_lens = LensSignature.new()
+	_lens.name = "LensSignature"
+	add_child(_lens)
+
+
+func _plan_lens() -> void:
+	_ensure_lens()
+	if _lens == null:
+		return
+	if _pov_trick == TrickCatalog.AUTOGRAPH and not _knife_follow:
+		_lens.begin()
+	else:
+		_lens.end()
+
+
+func _lens_end() -> void:
+	if _lens != null and is_instance_valid(_lens):
+		_lens.end()
+
+
+## While the replayed marker is signing and the killcam is in the eyes, the signature is drawn
+## onto the lens in time with the marker. Once drawn it stays until the replay ends.
+func _update_lens(frame: Dictionary) -> void:
+	if _lens == null or not _replaying or _pov_trick != TrickCatalog.AUTOGRAPH:
+		return
+	# The kill ends the trick, so a signature that was started is finished on the kill frame.
+	if _replay_kill_index >= 0 and _replay_index >= _replay_kill_index and _lens.progress() > 0.0:
+		_lens.set_progress(1.0)
+		return
+	if str(frame.get("kit_id", "")) != TrickCatalog.AUTOGRAPH or _pov_weight > 0.05:
+		return
+	var duration := TrickCatalog.duration(TrickCatalog.AUTOGRAPH)
+	if duration <= 0.0:
+		return
+	var along := clampf(float(frame.get("kit_clock", 0.0)) / duration, 0.0, 1.0)
+	if along < HeldTricks.MARKER_SIGN[0]:
+		return
+	var span: float = HeldTricks.MARKER_SIGN[1] - HeldTricks.MARKER_SIGN[0]
+	_lens.set_progress((along - HeldTricks.MARKER_SIGN[0]) / span)
 
 
 func replay_kit_id() -> String:
