@@ -217,6 +217,12 @@ var _kill_downs: PackedStringArray = PackedStringArray()
 var _tricks := TrickTracker.new()
 var _combo_sounds: ComboSounds
 var _sniper_sounds: SniperSounds
+## FT28A: the fire take (1 to 3) of the shot that scored this clip's kill, so the killcam replays the same sound.
+## 0 means the kill was not a sniper shot (a thrown knife), and the killcam plays no shot.
+var _killcam_shot_take := 0
+var _last_shot_take := 0
+var _kill_from_knife := false
+var _replay_shot_played := false
 ## FT27D: seconds since the last shot while the recoil is running, -1 when the gun is still.
 var _recoil_s: float = -1.0
 var _fire_was_down := false
@@ -339,6 +345,8 @@ func sniper_sounds() -> SniperSounds:
 func _on_shot_fired() -> void:
 	if _sniper_sounds != null:
 		_sniper_sounds.play_fire()
+		# FT28A: remember which take this shot used. A kill is recorded on the next step, so the kill shot's take is the last one.
+		_last_shot_take = _sniper_sounds.last_fire_take
 	_recoil_s = 0.0
 	_tick_recoil(0.0)
 
@@ -719,6 +727,7 @@ func knife_hit_target(dummy: TargetDummy) -> bool:
 	close_pause_flash()
 	_tricks.set_airborne(airborne)
 	_tricks.settle_knife_kill()
+	_kill_from_knife = true
 	_resolve_quota_kill()
 	last_shot_kill_names = PackedStringArray([dummy.name])
 	confirmed_hits_serial += 1
@@ -1197,6 +1206,7 @@ func fire_sniper() -> bool:
 			_tricks.register_wallbang()
 		_tricks.commit_aim_settle(_aim_bonus_for(shot_airborne))
 		_tricks.settle_kill(_clip.kills, _ads, _ads_hold_s)
+		_kill_from_knife = false
 		_resolve_quota_kill()
 		confirmed_hits_serial += 1
 		_kill_downs = kill_names.duplicate()
@@ -1706,6 +1716,7 @@ func start_replay() -> bool:
 	_replay_index = floori(_replay_cursor)
 	_replay_kill_index = _find_replay_kill_index()
 	_replay_marked_upto = -1
+	_replay_shot_played = false
 	_replaying = true
 	_ensure_replay_knife()
 	_live_knife_shown = false
@@ -1719,6 +1730,7 @@ func start_replay() -> bool:
 	if _replay_index >= 0 and _replay_index < _replay_frames.size():
 		_present_replay_frame(_replay_index)
 		_mark_replay_through(_replay_index)
+	_replay_shot_sound_if_due()
 	return true
 
 
@@ -1762,6 +1774,8 @@ func stop_replay() -> void:
 
 
 func _finish_kill_record() -> void:
+	# FT28A: a sniper kill keeps its shot's take; a knife kill has no shot.
+	_killcam_shot_take = 0 if _kill_from_knife else _last_shot_take
 	_clear_kit_trick()
 	_pending_kill_record = false
 	_killcam.push(_capture_killcam_frame(), false)
@@ -1784,6 +1798,7 @@ func _tick_replay() -> void:
 		return
 	_replay_index = replay_index()
 	_present_replay_frame(_replay_index)
+	_replay_shot_sound_if_due()
 	if _body_anim != null and is_instance_valid(_body_anim) and _pov_body_shown:
 		_body_anim.advance(replay_speed_at(_replay_cursor) / 60.0, 1.0 / 60.0)
 		_place_props_in_hands()
@@ -1818,6 +1833,28 @@ func _present_replay_frame(index: int) -> void:
 	_update_lens(frame)
 	_update_handheld_replay_screen()
 	_apply_replay_gun_kick()
+
+
+## FT28A: once per replay, when the replay reaches the kill frame of a sniper kill, play that shot's fire take again.
+func _replay_shot_sound_if_due() -> void:
+	if _replay_shot_played or not _replaying or _replay_kill_index < 0:
+		return
+	if _replay_cursor < float(_replay_kill_index):
+		return
+	_replay_shot_played = true
+	if _killcam_shot_take < 1 or _sniper_sounds == null:
+		return
+	_sniper_sounds.play_killcam_fire(_killcam_shot_take)
+
+
+func killcam_shot_take() -> int:
+	return _killcam_shot_take
+
+
+## FT28A: the Settings sniper volume preview.
+func play_sniper_preview() -> void:
+	if _sniper_sounds != null:
+		_sniper_sounds.play_preview()
 
 
 ## FT27D: the recorded frames hold the gun still at the moment of the kill, so the kill shot's kick is added on top

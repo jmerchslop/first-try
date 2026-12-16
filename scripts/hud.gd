@@ -33,6 +33,9 @@ var _steady_flips: CheckButton
 var _combo_set: OptionButton
 var _combo_volume_slider: HSlider
 var _combo_volume_label: Label
+var _sniper_row: HBoxContainer
+var _sniper_volume_slider: HSlider
+var _sniper_volume_label: Label
 var _sens_label: Label
 var _ads_label: Label
 var _fov_label: Label
@@ -1325,6 +1328,7 @@ func _build_pause() -> void:
 	_steady_flips.text = "Steady flips (small nod, no full roll)"
 	_steady_flips.add_theme_font_size_override("font_size", 22)
 	column.add_child(_steady_flips)
+	_add_sniper_volume(column)
 
 	var keys := _label(18)
 	keys.text = "WASD move    Mouse look    Space jump\nLMB fire    RMB hold ADS    Q swap    F inspect\nTab spawn map    R reset drop    Esc settings\n1-4 kit tricks (1 frontflip, 2 backflip)    B kit & tree\nG knife (click to throw)\nIn the air, Esc or Start is a menu tap (a PAUSE trick)"
@@ -1376,6 +1380,8 @@ func _build_pause() -> void:
 	_combo_set.item_selected.connect(_on_combo_set_selected)
 	_combo_volume_slider.value_changed.connect(_on_combo_volume_changed)
 	_combo_volume_slider.drag_ended.connect(_on_combo_volume_released)
+	_sniper_volume_slider.value_changed.connect(_on_sniper_volume_changed)
+	_sniper_volume_slider.drag_ended.connect(_on_sniper_volume_released)
 
 
 func _sync_sliders_from_settings() -> void:
@@ -1388,6 +1394,8 @@ func _sync_sliders_from_settings() -> void:
 	if _combo_set != null and FirstTrySettings.live != null:
 		_combo_set.select(1 if FirstTrySettings.live.combo_set == ComboSounds.SET_METAL else 0)
 		_combo_volume_slider.set_value_no_signal(FirstTrySettings.live.combo_volume)
+	if _sniper_volume_slider != null and FirstTrySettings.live != null:
+		_sniper_volume_slider.set_value_no_signal(FirstTrySettings.live.sniper_volume)
 	_refresh_slider_labels()
 	_building_ui = false
 
@@ -1454,6 +1462,44 @@ func _on_combo_volume_changed(value: float) -> void:
 	_refresh_slider_labels()
 
 
+## FT28A: the sniper volume shares the Steady flips row, so the Settings panel keeps its height and fits a 720 px window.
+func _add_sniper_volume(column: VBoxContainer) -> void:
+	var steady_index := _steady_flips.get_index()
+	column.remove_child(_steady_flips)
+	_sniper_row = HBoxContainer.new()
+	_sniper_row.name = "SteadySniperRow"
+	_sniper_row.add_theme_constant_override("separation", 12)
+	column.add_child(_sniper_row)
+	column.move_child(_sniper_row, steady_index)
+	_steady_flips.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sniper_row.add_child(_steady_flips)
+	var caption := _label(20)
+	caption.text = "Sniper volume"
+	caption.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_sniper_row.add_child(caption)
+	_sniper_volume_slider = _slider(0.0, 1.0, 0.05)
+	_sniper_volume_slider.name = "SniperVolume"
+	_sniper_volume_slider.custom_minimum_size = Vector2(160, 28)
+	_sniper_volume_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_sniper_row.add_child(_sniper_volume_slider)
+	_sniper_volume_label = _label(20)
+	_sniper_volume_label.custom_minimum_size = Vector2(52, 0)
+	_sniper_volume_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_sniper_row.add_child(_sniper_volume_label)
+
+
+func _on_sniper_volume_changed(value: float) -> void:
+	if _building_ui or FirstTrySettings.live == null:
+		return
+	FirstTrySettings.live.set_sniper_volume(value)
+	_refresh_slider_labels()
+
+
+func _on_sniper_volume_released(_changed: bool) -> void:
+	if _player != null:
+		_player.play_sniper_preview()
+
+
 func _on_combo_volume_released(_changed: bool) -> void:
 	if _player != null:
 		_player.play_combo_preview()
@@ -1465,6 +1511,8 @@ func _refresh_slider_labels() -> void:
 	_fov_label.text = "FOV   %d    (70 – 120)" % int(_fov_slider.value)
 	if _combo_volume_label != null and _combo_volume_slider != null:
 		_combo_volume_label.text = "%d%%" % roundi(_combo_volume_slider.value * 100.0)
+	if _sniper_volume_label != null and _sniper_volume_slider != null:
+		_sniper_volume_label.text = "%d%%" % roundi(_sniper_volume_slider.value * 100.0)
 
 
 func _slider(min_value: float, max_value: float, step: float) -> HSlider:
