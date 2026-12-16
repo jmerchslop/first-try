@@ -250,6 +250,8 @@ var _prop_nodes := {}
 var _trick_arms: Node3D
 var _trick_arms_path := ""
 var _third_parts: Array = []
+var _third_rifle: Node3D
+var _third_rifle_scale := 1.0
 var _left_arm_posed := false
 var _selfie_screen: StandardMaterial3D
 var _ember_material: StandardMaterial3D
@@ -2247,6 +2249,7 @@ func _pov_cam_off() -> void:
 	if _body_anim != null and is_instance_valid(_body_anim) and (_body_pose != BodyPose.REST or _body_anim.hold_active()):
 		_body_anim.reset_now()
 	_third_parts = []
+	_hide_third_rifle()
 	_body_pose = BodyPose.REST
 	if _pov_body_shown:
 		_pov_body_shown = false
@@ -2288,28 +2291,99 @@ func _update_third_hold() -> void:
 	if _body_anim == null or not is_instance_valid(_body_anim) or not _body_anim.ready_ok:
 		return
 	var id := _kit_trick_id
-	if _pov_weight < THIRD_HOLD_FROM or not _replay_kit_shown or not TrickCatalog.is_prop(id) or not BodyHold.has_map(id) or _camera == null:
+	var prop_wanted := _replay_kit_shown and TrickCatalog.is_prop(id) and BodyHold.has_map(id)
+	var rifle_wanted := BodyRifle.wanted(_replay_frame, id if _replay_kit_shown else "")
+	if _pov_weight < THIRD_HOLD_FROM or _camera == null or (not prop_wanted and not rifle_wanted):
 		_body_anim.clear_hold()
 		_third_parts = []
+		_hide_third_rifle()
 		return
-	var data := _first_person_hold(id)
-	if data.is_empty():
-		_body_anim.clear_hold()
-		_third_parts = []
-		return
-	if _trick_arms != null and is_instance_valid(_trick_arms):
-		_trick_arms.visible = false
-	var along := _kit_along(id)
 	var fists := {}
-	var cam_fists: Dictionary = data["fists"]
-	for side in cam_fists.keys():
-		fists[side] = BodyHold.map_fist(id, side, cam_fists[side], along, _body_anim.arm_scale)
-	_body_anim.set_hold(fists)
 	var parts: Array = []
-	for part in data["parts"]:
-		var fist: Transform3D = cam_fists[part[1]]
-		parts.append([part[0], part[1], fist.affine_inverse() * (part[2] as Transform3D)])
+	if prop_wanted:
+		var data := _first_person_hold(id)
+		if not data.is_empty():
+			if _trick_arms != null and is_instance_valid(_trick_arms):
+				_trick_arms.visible = false
+			var along := _kit_along(id)
+			var cam_fists: Dictionary = data["fists"]
+			for side in cam_fists.keys():
+				fists[side] = BodyHold.map_fist(id, side, cam_fists[side], along, _body_anim.arm_scale)
+			for part in data["parts"]:
+				var fist: Transform3D = cam_fists[part[1]]
+				parts.append([part[0], part[1], fist.affine_inverse() * (part[2] as Transform3D)])
+	# FT27C: the rifle rides the right hand. The left hand joins it on the forend unless a one-hand trick has it.
+	var carrying := false
+	if rifle_wanted:
+		_ensure_third_rifle()
+		if _third_rifle != null:
+			var place := BodyRifle.placement(_body_anim.arm_scale)
+			var rifle_fists: Dictionary = place["fists"]
+			fists["Right"] = rifle_fists["Right"]
+			if not fists.has("Left"):
+				fists["Left"] = rifle_fists["Left"]
+			parts.append([_third_rifle, "Right", place["rifle_in_right_fist"]])
+			_third_rifle_scale = float(place["scale"])
+			carrying = true
+	if fists.is_empty():
+		_body_anim.clear_hold()
+		_third_parts = []
+		_hide_third_rifle()
+		return
+	_body_anim.set_hold(fists)
 	_third_parts = parts
+	if _third_rifle != null and is_instance_valid(_third_rifle):
+		_third_rifle.visible = carrying
+
+
+## FT27C: the world copy of the sniper that the third-person body carries. Built the first time it is needed.
+func _ensure_third_rifle() -> void:
+	if _third_rifle != null and is_instance_valid(_third_rifle):
+		return
+	var imported := SNIPER_VIEWMODEL_SCENE.instantiate()
+	var viewmodel := imported.get_node_or_null("SniperViewmodel") as Node3D
+	if viewmodel == null:
+		imported.free()
+		return
+	viewmodel.owner = null
+	imported.remove_child(viewmodel)
+	imported.free()
+	viewmodel.position = Vector3.ZERO
+	viewmodel.rotation = Vector3.ZERO
+	viewmodel.scale = Vector3.ONE
+	var holder := Node3D.new()
+	holder.name = "ThirdRifle"
+	holder.visible = false
+	add_child(holder)
+	holder.add_child(viewmodel)
+	_prepare_world_rifle_meshes(viewmodel)
+	_third_rifle = holder
+
+
+## Same colours as the first-person gun. It draws like any world object: normal depth, normal FOV, casts a shadow.
+func _prepare_world_rifle_meshes(node: Node) -> void:
+	if node is MeshInstance3D:
+		var mesh := node as MeshInstance3D
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		if mesh.mesh != null:
+			for surface in mesh.mesh.get_surface_count():
+				var source := mesh.mesh.surface_get_material(surface)
+				if source is BaseMaterial3D:
+					var mat := (source as BaseMaterial3D).duplicate() as BaseMaterial3D
+					mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+					mesh.set_surface_override_material(surface, mat)
+	for child in node.get_children():
+		_prepare_world_rifle_meshes(child)
+
+
+func _hide_third_rifle() -> void:
+	if _third_rifle != null and is_instance_valid(_third_rifle):
+		_third_rifle.visible = false
+
+
+## The third-person rifle, or null before the first third-person killcam that needs it.
+func third_rifle_node() -> Node3D:
+	return _third_rifle
 
 
 ## Where the first-person hands hold the active prop, in camera space: {"fists": {side: fist}, "parts": [[node, side, part]]}.
@@ -2373,7 +2447,10 @@ func _place_props_in_hands() -> void:
 		var node := part[0] as Node3D
 		if node == null or not is_instance_valid(node) or not fists.has(part[1]):
 			continue
-		node.global_transform = sk_global * (fists[part[1]] as Transform3D) * (part[2] as Transform3D)
+		var placed: Transform3D = sk_global * (fists[part[1]] as Transform3D) * (part[2] as Transform3D)
+		if node == _third_rifle:
+			placed.basis = placed.basis.scaled_local(Vector3.ONE * _third_rifle_scale)
+		node.global_transform = placed
 
 
 func body_pose() -> String:
