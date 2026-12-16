@@ -222,6 +222,7 @@ var _recoil_s: float = -1.0
 var _fire_was_down := false
 var _bolt: Node3D
 var _bolt_rest := Vector3.ZERO
+var _right_arm_on_bolt := false
 var last_dry_reason := ""
 var _combo_seen: int = 0
 var _last_yaw: float = 0.0
@@ -409,6 +410,49 @@ func _pose_rifle() -> void:
 		_rifle.rotation_degrees.x += SniperRecoil.view_pitch_deg(t)
 		_rifle.rotation_degrees.z += SniperRecoil.view_roll_deg(t)
 	_pose_bolt(t)
+	_pose_bolt_hand(t)
+
+
+## FT27E: the right glove leaves the grip, works the bolt knob, and is back on the grip by the end of the cycle.
+## t < 0 (no recoil running) puts the right arm back to its imported pose on the grip.
+func _pose_bolt_hand(t: float) -> void:
+	var sk := rifle_arms_skeleton()
+	if sk == null or not ArmHold.has_arm(sk, "Right"):
+		_right_arm_on_bolt = false
+		return
+	var w := BoltHand.weight(t)
+	if w <= 0.0 or _bolt == null:
+		if _right_arm_on_bolt:
+			ArmHold.reset_arm(sk, "Right")
+			_right_arm_on_bolt = false
+		return
+	var sk_in_rifle := _in_rifle_space(sk)
+	var rest_hand := sk.get_bone_global_rest(sk.find_bone("RightHand"))
+	var grip := ArmHold.grip_frame(sk, "Right")
+	var grip_fist := sk_in_rifle * rest_hand * grip
+	var bolt_rest := _in_rifle_space(_bolt.get_parent() as Node3D) * Transform3D(Basis.IDENTITY, _bolt_rest)
+	var fist := BoltHand.fist_at(grip_fist, bolt_rest, t)
+	var hand := sk_in_rifle.affine_inverse() * fist * grip.affine_inverse()
+	var rest_up := sk.get_bone_global_rest(sk.find_bone("RightUpperArm")).origin
+	var rest_lo := sk.get_bone_global_rest(sk.find_bone("RightLowerArm")).origin
+	ArmHold.place_hand(sk, "Right", hand, (rest_up - rest_lo).normalized())
+	_right_arm_on_bolt = true
+
+
+## A node's transform in the Rifle node's own space, from the local transforms (no global update needed).
+func _in_rifle_space(node: Node3D) -> Transform3D:
+	var xf := Transform3D.IDENTITY
+	var n: Node = node
+	while n != null and n != _rifle:
+		if n is Node3D:
+			xf = (n as Node3D).transform * xf
+		n = n.get_parent()
+	return xf
+
+
+## FT27E: true while the right glove is off the grip working the bolt.
+func right_arm_on_bolt() -> bool:
+	return _right_arm_on_bolt
 
 
 ## FT27D: why pressing fire right now earns a dry click instead of a shot. "" means no click.
@@ -2478,6 +2522,7 @@ func _update_third_hold() -> void:
 		_hide_third_rifle()
 		return
 	var fists := {}
+	var shapes := {}
 	var parts: Array = []
 	if prop_wanted:
 		var data := _first_person_hold(id)
@@ -2488,6 +2533,7 @@ func _update_third_hold() -> void:
 			var cam_fists: Dictionary = data["fists"]
 			for side in cam_fists.keys():
 				fists[side] = BodyHold.map_fist(id, side, cam_fists[side], along, _body_anim.arm_scale)
+				shapes[side] = GripShapes.grip_for(id, side)
 			for part in data["parts"]:
 				var fist: Transform3D = cam_fists[part[1]]
 				parts.append([part[0], part[1], fist.affine_inverse() * (part[2] as Transform3D)])
@@ -2499,8 +2545,10 @@ func _update_third_hold() -> void:
 			var place := BodyRifle.placement(_body_anim.arm_scale, _third_kick())
 			var rifle_fists: Dictionary = place["fists"]
 			fists["Right"] = rifle_fists["Right"]
+			shapes["Right"] = GripShapes.grip_for("rifle", "Right")
 			if not fists.has("Left"):
 				fists["Left"] = rifle_fists["Left"]
+				shapes["Left"] = GripShapes.grip_for("rifle", "Left")
 			parts.append([_third_rifle, "Right", place["rifle_in_right_fist"]])
 			_third_rifle_scale = float(place["scale"])
 			carrying = true
@@ -2509,7 +2557,7 @@ func _update_third_hold() -> void:
 		_third_parts = []
 		_hide_third_rifle()
 		return
-	_body_anim.set_hold(fists)
+	_body_anim.set_hold(fists, shapes)
 	_third_parts = parts
 	if _third_rifle != null and is_instance_valid(_third_rifle):
 		_third_rifle.visible = carrying
@@ -3367,6 +3415,7 @@ func apply_character(id: String) -> String:
 	character_id = resolved
 	_drop_character_node(_arms)
 	_arms = null
+	_right_arm_on_bolt = false
 	_drop_character_node(_body)
 	_body = null
 	_build_arms()

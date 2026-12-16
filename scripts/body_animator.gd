@@ -44,6 +44,10 @@ var _settled := 0                   # advance steps in a row with no pose blend 
 var _hold_undo: Dictionary = {}     # bone index -> rotation before the hold was added
 var _hold_sides: Array = []         # sides the hold is moving this frame
 var _fist_rot: Dictionary = {}      # finger bone index -> closed-fist rotation
+var _shape_rot: Dictionary = {}     # FT27E: grip shape name -> {finger and thumb bone index -> rotation}
+var _hold_shapes: Dictionary = {}   # FT27E: side -> grip shape name for the hold asked for (missing = fist)
+var _shapes_last: Dictionary = {}   # FT27E: the shapes of the last hold, kept while the arms ease back out
+var applied_shapes: Dictionary = {} # FT27E: side -> the grip shape the hand made on the last advance
 var _grip: Dictionary = {}          # side -> fist frame in the hand bone's space (fingers closed)
 
 
@@ -60,12 +64,16 @@ func setup(body: Node3D, body_key: String) -> void:
 	idle_phase = BodyIdle.phase_for(body_key)
 	hold_weight = 0.0
 	hold_fists = {}
+	applied_shapes = {}
 	_hold_want = {}
 	_hold_last = {}
 	_settled = 0
 	_hold_undo = {}
 	_hold_sides = []
 	_fist_rot = {}
+	_shape_rot = {}
+	_hold_shapes = {}
+	_shapes_last = {}
 	_grip = {}
 	if body == null:
 		return
@@ -219,15 +227,23 @@ func _setup_hold() -> void:
 			skeleton.set_bone_pose_rotation(int(i), _fist_rot[i])
 		_grip[side] = BodyHold.grip_frame(skeleton, side)
 	BodyPose.write_pose(skeleton, base)
+	# FT27E: the other grip shapes. The grip frame above stays the fist's, so props sit where they always did.
+	if GripShapes.has_thumbs(skeleton):
+		for shape in GripShapes.NAMES:
+			if shape != GripShapes.FIST:
+				_shape_rot[shape] = GripShapes.shape_rotations(skeleton, base, shape)
 	arm_scale = BodyHold.arm_reach(skeleton, "Left") / BodyHold.REFERENCE_REACH
 
 
 ## Ask the hands to hold. fists is {"Left": Transform3D, "Right": Transform3D} in hold space
 ## (see BodyHold: origin between the shoulders, camera-style axes). A side left out keeps its pose.
-func set_hold(fists: Dictionary) -> void:
+## FT27E: shapes is {side: GripShapes name}. A side left out makes the FT26C fist.
+func set_hold(fists: Dictionary, shapes: Dictionary = {}) -> void:
 	_hold_want = fists
+	_hold_shapes = shapes
 	if not fists.is_empty():
 		_hold_last = fists
+		_shapes_last = shapes
 
 
 func clear_hold() -> void:
@@ -266,6 +282,7 @@ func _advance_hold(delta: float) -> void:
 	var go := wanted and (hold_weight > 0.0 or _settled >= HOLD_SETTLE_STEPS)
 	hold_weight = move_toward(hold_weight, 1.0 if go else 0.0, delta / BodyHold.BLEND_SEC)
 	hold_fists = {}
+	applied_shapes = {}
 	if _grip.is_empty():
 		return
 	if hold_weight <= 0.0:
@@ -286,19 +303,30 @@ func _advance_hold(delta: float) -> void:
 			before[i] = skeleton.get_bone_pose_rotation(i)
 			_hold_undo[i] = before[i]
 		_hold_sides.append(side)
-		for n in BodyHold.finger_bone_names(side):
-			var i := skeleton.find_bone(n)
-			skeleton.set_bone_pose_rotation(i, _fist_rot[i])
+		var shape := str((_hold_shapes if wanted else _shapes_last).get(side, GripShapes.FIST))
+		if not _shape_rot.has(shape):
+			shape = GripShapes.FIST
+		applied_shapes[side] = shape
+		if shape != GripShapes.FIST:
+			var rots: Dictionary = _shape_rot[shape]
+			for i in rots.keys():
+				if not before.has(i):
+					before[i] = skeleton.get_bone_pose_rotation(int(i))
+					_hold_undo[i] = before[i]
+				skeleton.set_bone_pose_rotation(int(i), rots[i])
+		else:
+			for n in BodyHold.finger_bone_names(side):
+				var i := skeleton.find_bone(n)
+				skeleton.set_bone_pose_rotation(i, _fist_rot[i])
 		var target := targets[side] as Transform3D
 		var fist := Transform3D(target.basis, center + target.origin)
 		var hand_target: Transform3D = fist * (_grip[side] as Transform3D).affine_inverse()
 		BodyHold.reach(skeleton, side, hand_target)
 		if w < 1.0:
 			# Parent first, so every bone blends from where the pose had it.
-			for n in names:
-				var i := skeleton.find_bone(n)
-				var full := skeleton.get_bone_pose_rotation(i)
-				skeleton.set_bone_pose_rotation(i, (before[i] as Quaternion).slerp(full, w))
+			for i in before.keys():
+				var full := skeleton.get_bone_pose_rotation(int(i))
+				skeleton.set_bone_pose_rotation(int(i), (before[i] as Quaternion).slerp(full, w))
 		hold_fists[side] = skeleton.get_bone_global_pose(skeleton.find_bone(side + "Hand")) * (_grip[side] as Transform3D)
 
 
@@ -334,8 +362,11 @@ func reset_now() -> void:
 	_remove_idle()
 	hold_weight = 0.0
 	hold_fists = {}
+	applied_shapes = {}
 	_hold_want = {}
 	_hold_last = {}
+	_hold_shapes = {}
+	_shapes_last = {}
 	_settled = 0
 	idle_weight = 0.0
 	idle_time = 0.0
