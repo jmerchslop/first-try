@@ -17,8 +17,6 @@ const RICOCHET_MAX_BOUNCES := 1
 const RICOCHET_TRACER_SECONDS := 0.30
 const COLLATERAL_MIN := 2
 const TRACER_SECONDS := 0.10
-const VIEW_KICK_DEG := 2.0
-const VIEW_KICK_RETURN_DEG := 18.0
 const PITCH_LIMIT_DEG := 89.0
 const WORLD_MASK := 1
 const SNIPER_VIEWMODEL_SCENE := preload("res://assets/models/weapons/sniper_viewmodel.glb")
@@ -74,6 +72,8 @@ const KNIFE_CAM_SETTLE_FRAMES := 10
 static var force_killcam_auto_for_tests := false
 static var force_quota_run_for_tests := false
 static var force_progression_for_tests := false
+## FT27D: headless cannot capture the mouse, so a test can say it is captured to exercise the fire button.
+static var force_captured_for_tests := false
 const INSPECT_ANIM_S := 0.60
 const INSPECT_FIRE_LOCK_S := 0.25
 const INSPECT_POS := Vector3(-0.16, 0.11, -0.04)
@@ -216,6 +216,13 @@ var _pending_kill_record := false
 var _kill_downs: PackedStringArray = PackedStringArray()
 var _tricks := TrickTracker.new()
 var _combo_sounds: ComboSounds
+var _sniper_sounds: SniperSounds
+## FT27D: seconds since the last shot while the recoil is running, -1 when the gun is still.
+var _recoil_s: float = -1.0
+var _fire_was_down := false
+var _bolt: Node3D
+var _bolt_rest := Vector3.ZERO
+var last_dry_reason := ""
 var _combo_seen: int = 0
 var _last_yaw: float = 0.0
 var _yaw_seeded: bool = false
@@ -302,6 +309,7 @@ func _ready() -> void:
 	_build_kit_props()
 	_build_tracer()
 	_build_combo_sounds()
+	_build_sniper_sounds()
 	FirstTrySettings.live.settings_changed.connect(_on_settings_changed)
 	_on_settings_changed()
 
@@ -314,6 +322,138 @@ func _build_combo_sounds() -> void:
 
 func combo_sounds() -> ComboSounds:
 	return _combo_sounds
+
+
+func _build_sniper_sounds() -> void:
+	_sniper_sounds = SniperSounds.new()
+	_sniper_sounds.name = "SniperSounds"
+	add_child(_sniper_sounds)
+
+
+func sniper_sounds() -> SniperSounds:
+	return _sniper_sounds
+
+
+## FT27D: a real shot just left the rifle (Warm Up too). Sound first, then the kick. The shot itself was already aimed.
+func _on_shot_fired() -> void:
+	if _sniper_sounds != null:
+		_sniper_sounds.play_fire()
+	_recoil_s = 0.0
+	_tick_recoil(0.0)
+
+
+## FT27D: advances the kick, the settle and the bolt cycle. Called every physics step the player is live.
+func _tick_recoil(delta: float) -> void:
+	if _recoil_s < 0.0:
+		return
+	_recoil_s += delta
+	if not SniperRecoil.active(_recoil_s):
+		_clear_recoil()
+		return
+	_kick = SniperRecoil.camera_kick_rad(_recoil_s, _ads)
+	_apply_camera_pose()
+	_pose_rifle()
+
+
+func recoil_seconds() -> float:
+	return _recoil_s
+
+
+func recoil_active() -> bool:
+	return _recoil_s >= 0.0
+
+
+## Everything back to still: camera, gun, bolt, and no bolt sound waiting.
+func _clear_recoil() -> void:
+	_recoil_s = -1.0
+	_kick = 0.0
+	if _sniper_sounds != null:
+		_sniper_sounds.cancel_bolt()
+	_apply_camera_pose()
+	_pose_rifle()
+
+
+func _ensure_bolt() -> void:
+	if _bolt != null and is_instance_valid(_bolt):
+		return
+	if _rifle == null:
+		return
+	_bolt = _rifle.find_child("Rifle_Bolt", true, false) as Node3D
+	if _bolt != null:
+		_bolt_rest = _bolt.position
+
+
+## The bolt handle lifts (turns about the barrel line), slides back, comes forward and turns down.
+func _pose_bolt(t: float) -> void:
+	_ensure_bolt()
+	if _bolt == null:
+		return
+	_bolt.position = _bolt_rest + Vector3(0.0, 0.0, SniperRecoil.bolt_slide_m(t))
+	_bolt.rotation.z = deg_to_rad(SniperRecoil.bolt_lift_deg(t))
+
+
+## Where the rifle node goes, kick and bolt work included. Both _apply_swap_pose and the recoil tick use this.
+func _pose_rifle() -> void:
+	if _rifle == null:
+		return
+	var dip := _weapon_dip()
+	var look := inspect_dip()
+	_rifle.position = VIEWMODEL_POSITION + Vector3(0.0, -SWAP_DIP_Y_M * dip, 0.0) + INSPECT_POS * look
+	_rifle.rotation_degrees = VIEWMODEL_ROTATION_DEG + Vector3(-SWAP_DIP_PITCH_DEG * dip, 0.0, 0.0) + INSPECT_ROT_DEG * look
+	var hold := left_hold_weight()
+	_rifle.position += COFFEE_RIFLE_SAG * hold
+	_rifle.rotation_degrees.z += COFFEE_RIFLE_ROLL_DEG * hold
+	var t := _recoil_s if _recoil_s >= 0.0 else -1.0
+	if t >= 0.0:
+		_rifle.position += SniperRecoil.view_position(t)
+		_rifle.rotation_degrees.x += SniperRecoil.view_pitch_deg(t)
+		_rifle.rotation_degrees.z += SniperRecoil.view_roll_deg(t)
+	_pose_bolt(t)
+
+
+## FT27D: why pressing fire right now earns a dry click instead of a shot. "" means no click.
+## Only real lock-outs click: the run is over, a flip is running or recovering, or a two-hand trick has the rifle stowed.
+## Waiting out the 0.70 s between shots, the pistol, a paused game and a not-yet-booted game stay silent.
+func dry_fire_reason() -> String:
+	if not _booted or _camera == null:
+		return ""
+	if get_tree() != null and get_tree().paused:
+		return ""
+	if warm_up_active:
+		if not warm_up_can_fire:
+			return "warm_up_closed"
+	elif not _clip.can_fire():
+		return "clip_over"
+	if _cooldown > 0.0:
+		return ""
+	if _swap_left_s > 0.0 or _weapon_pistol:
+		return ""
+	if flip_fire_locked():
+		return "flip"
+	if kit_trick_fire_locked():
+		return "trick"
+	return ""
+
+
+## Called when a press of fire was refused. Plays the click once per press.
+func _dry_fire_click() -> bool:
+	var reason := dry_fire_reason()
+	if reason == "" or _sniper_sounds == null:
+		return false
+	last_dry_reason = reason
+	return _sniper_sounds.play_dry()
+
+
+func _mouse_captured() -> bool:
+	return force_captured_for_tests or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+
+
+## True only on the physics step where the fire button went down.
+func _fire_press_edge() -> bool:
+	var down := Input.is_action_pressed("fire")
+	var edge := down and not _fire_was_down
+	_fire_was_down = down
+	return edge
 
 
 ## Used by the Settings menu so I can hear the chosen set and volume.
@@ -844,7 +984,7 @@ func teleport_to_drop(index: int) -> void:
 	global_position = spawn.global_position + Vector3(0.0, 0.02, 0.0)
 	velocity = Vector3.ZERO
 	_pitch = 0.0
-	_kick = 0.0
+	_clear_recoil()
 	_cooldown = 0.0
 	_ads = false
 	_ads_hold_s = 0.0
@@ -883,7 +1023,7 @@ func aim_at_world(point: Vector3) -> void:
 	var horizontal := Vector2(dir.x, dir.z).length()
 	rotation.y = atan2(-dir.x, -dir.z)
 	_pitch = clampf(atan2(dir.y, horizontal), deg_to_rad(-PITCH_LIMIT_DEG), deg_to_rad(PITCH_LIMIT_DEG))
-	_kick = 0.0
+	_clear_recoil()
 	_apply_camera_pose()
 	force_update_transform()
 	_seed_yaw()
@@ -891,8 +1031,17 @@ func aim_at_world(point: Vector3) -> void:
 
 func aim_pitch_degrees(degrees: float) -> void:
 	_pitch = clampf(deg_to_rad(degrees), deg_to_rad(-PITCH_LIMIT_DEG), deg_to_rad(PITCH_LIMIT_DEG))
-	_kick = 0.0
+	_clear_recoil()
 	_apply_camera_pose()
+
+
+## FT27D: where the crosshair points with the recoil kick taken out, so a shot never goes where the kick pushed the view.
+func aim_forward() -> Vector3:
+	var basis := _camera.global_transform.basis
+	var forward := -basis.z
+	if _kick == 0.0:
+		return forward
+	return (Basis(basis.x.normalized(), -_kick) * forward).normalized()
 
 
 func fire_sniper() -> bool:
@@ -920,7 +1069,7 @@ func fire_sniper() -> bool:
 	_cancel_inspect()
 	close_pause_flash()
 	var camera_origin := _camera.global_position
-	var forward := -_camera.global_transform.basis.z
+	var forward := aim_forward()
 	var direction := shot_direction(forward)
 	var leg_origin := camera_origin
 	var travelled := 0.0
@@ -1010,9 +1159,8 @@ func fire_sniper() -> bool:
 		_pending_kill_record = true
 		clip_changed.emit()
 	_show_shot_tracers(camera_origin, tracer_end)
-	# Kick is applied after the ray so it cannot move the shot that just fired.
-	_kick = deg_to_rad(VIEW_KICK_DEG)
-	_apply_camera_pose()
+	# Sound and kick start after the ray, so the kick cannot move the shot that just fired.
+	_on_shot_fired()
 	return true
 
 
@@ -1030,7 +1178,7 @@ func enter_warm_up(spot: Transform3D) -> void:
 	_swap_span_s = 0.0
 	_apply_swap_pose()
 	velocity = Vector3.ZERO
-	_kick = 0.0
+	_clear_recoil()
 	_cooldown = 0.0
 	_ads = false
 	_ads_hold_s = 0.0
@@ -1054,7 +1202,7 @@ func exit_warm_up(restore: Transform3D, pitch: float) -> void:
 	global_transform = restore
 	_pitch = pitch
 	velocity = Vector3.ZERO
-	_kick = 0.0
+	_clear_recoil()
 	_cooldown = 0.0
 	_ads = false
 	_ads_hold_s = 0.0
@@ -1067,7 +1215,7 @@ func _fire_warm_up() -> bool:
 	if not warm_up_can_fire or _camera == null:
 		return false
 	var camera_origin := _camera.global_position
-	var forward := -_camera.global_transform.basis.z
+	var forward := aim_forward()
 	var direction := shot_direction(forward)
 	_cooldown = FIRE_INTERVAL_S
 	var end := camera_origin + direction * FIRE_RANGE_M
@@ -1083,24 +1231,23 @@ func _fire_warm_up() -> bool:
 		collider = hit.get("collider") as Object
 	_show_shot_tracers(camera_origin, end)
 	warm_up_shot.emit(collider)
-	_kick = deg_to_rad(VIEW_KICK_DEG)
-	_apply_camera_pose()
+	_on_shot_fired()
 	return true
 
 
 func _tick_warm_up(delta: float) -> void:
 	velocity = Vector3.ZERO
 	_cooldown = maxf(_cooldown - delta, 0.0)
-	if _kick > 0.0:
-		_kick = move_toward(_kick, 0.0, deg_to_rad(VIEW_KICK_RETURN_DEG) * delta)
-		_apply_camera_pose()
+	_tick_recoil(delta)
 	if _ads:
 		_ads_hold_s += delta
+	var fire_edge := _fire_press_edge()
 	if _fire_latched:
 		if not Input.is_action_pressed("fire"):
 			_fire_latched = false
-	elif Input.is_action_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		fire_sniper()
+	elif Input.is_action_pressed("fire") and _mouse_captured():
+		if not fire_sniper() and fire_edge:
+			_dry_fire_click()
 	_update_tracer(delta)
 
 
@@ -1193,16 +1340,16 @@ func _physics_process(delta: float) -> void:
 	_tick_kit_trick(delta)
 	_track_yaw(delta)
 	_cooldown = maxf(_cooldown - delta, 0.0)
-	if _kick > 0.0:
-		_kick = move_toward(_kick, 0.0, deg_to_rad(VIEW_KICK_RETURN_DEG) * delta)
-		_apply_camera_pose()
+	_tick_recoil(delta)
 	if _ads:
 		_ads_hold_s += delta
+	var fire_edge := _fire_press_edge()
 	if _fire_latched:
 		if not Input.is_action_pressed("fire"):
 			_fire_latched = false
-	elif Input.is_action_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		fire_sniper()
+	elif Input.is_action_pressed("fire") and _mouse_captured():
+		if not fire_sniper() and fire_edge:
+			_dry_fire_click()
 		if _pending_kill_record:
 			_finish_kill_record()
 			return
@@ -1509,6 +1656,7 @@ func start_replay() -> bool:
 	_hit_stop_left = 0.0
 	_live_pose = _capture_killcam_frame()
 	_live_pose["velocity"] = velocity
+	_clear_recoil()
 	_replay_frames = _killcam.ordered()
 	_replay_cursor = float(_killcam.start_index())
 	_replay_index = floori(_replay_cursor)
@@ -1619,11 +1767,42 @@ func _present_replay_frame(index: int) -> void:
 		_blend_replay_frame(frame, _replay_frames[index + 1], frac)
 	if _replay_kill_index >= 0 and index >= _replay_kill_index:
 		_apply_kill_tracers()
+		_apply_replay_recoil()
 	_update_knife_cam(index, frac)
 	_apply_replay_kit(frame)
 	_update_pov_cam(index, frac)
 	_update_lens(frame)
 	_update_handheld_replay_screen()
+	_apply_replay_gun_kick()
+
+
+## FT27D: the recorded frames hold the gun still at the moment of the kill, so the kill shot's kick is added on top
+## from the replay position: the view and gun kick in the eyes, and (below) the body's rifle kicks in third person.
+func _replay_kill_seconds() -> float:
+	if _replay_kill_index < 0:
+		return -1.0
+	return (_replay_cursor - float(_replay_kill_index)) / 60.0
+
+
+func _apply_replay_recoil() -> void:
+	var t := _replay_kill_seconds()
+	if t < 0.0:
+		return
+	if _camera_pivot != null:
+		_camera_pivot.rotation.x += SniperRecoil.camera_kick_rad(t, bool(_replay_frame.get("ads", false)))
+
+
+## Last thing on each replay frame, because showing or hiding the third-person camera puts the recorded gun pose back.
+func _apply_replay_gun_kick() -> void:
+	var t := _replay_kill_seconds()
+	if t < 0.0 or _rifle == null or _replay_frame.is_empty():
+		return
+	_rifle.position += SniperRecoil.kick_position(t)
+	_rifle.rotation_degrees.x += SniperRecoil.view_pitch_deg(t)
+
+
+func _third_kick() -> float:
+	return SniperRecoil.body_kick(maxf(_replay_kill_seconds(), -1.0))
 
 
 func _blend_replay_frame(current: Dictionary, nxt: Dictionary, frac: float) -> void:
@@ -2317,7 +2496,7 @@ func _update_third_hold() -> void:
 	if rifle_wanted:
 		_ensure_third_rifle()
 		if _third_rifle != null:
-			var place := BodyRifle.placement(_body_anim.arm_scale)
+			var place := BodyRifle.placement(_body_anim.arm_scale, _third_kick())
 			var rifle_fists: Dictionary = place["fists"]
 			fists["Right"] = rifle_fists["Right"]
 			if not fists.has("Left"):
@@ -3027,13 +3206,7 @@ func _weapon_dip() -> float:
 func _apply_swap_pose() -> void:
 	if _rifle == null:
 		return
-	var dip := _weapon_dip()
-	var look := inspect_dip()
-	_rifle.position = VIEWMODEL_POSITION + Vector3(0.0, -SWAP_DIP_Y_M * dip, 0.0) + INSPECT_POS * look
-	_rifle.rotation_degrees = VIEWMODEL_ROTATION_DEG + Vector3(-SWAP_DIP_PITCH_DEG * dip, 0.0, 0.0) + INSPECT_ROT_DEG * look
-	var hold := left_hold_weight()
-	_rifle.position += COFFEE_RIFLE_SAG * hold
-	_rifle.rotation_degrees.z += COFFEE_RIFLE_ROLL_DEG * hold
+	_pose_rifle()
 	_apply_rifle_visibility()
 	_apply_pistol_pose(swap_dip())
 	_apply_gadget_pose()
@@ -3058,7 +3231,7 @@ func _apply_fov() -> void:
 func _apply_camera_pose() -> void:
 	if _camera_pivot == null:
 		return
-	var pivot_x := _pitch - _kick + _flip_offset
+	var pivot_x := _pitch + _kick + _flip_offset
 	if _flip_steady and is_flipping():
 		var limit := deg_to_rad(PITCH_LIMIT_DEG)
 		pivot_x = clampf(pivot_x, -limit, limit)

@@ -31,20 +31,26 @@ const RIGHT_FIST := Vector3(0.12, -0.10, -0.06)
 ## The rifle turns a little toward the middle of the chest and tips up, degrees.
 const YAW_DEG := 28.0
 const PITCH_DEG := 5.0
+## FT27D: the kick on the shot. At full kick the muzzle tips up this many more degrees (turning around the right hand)
+## and the right hand pulls back toward the body this far (metres, scaled by arm_scale).
+const KICK_PITCH_DEG := 10.0
+const KICK_BACK_M := 0.08
 
 
 ## Where both fists go, and where the rifle sits, for a body with this arm_scale.
 ## Returns {"fists": {"Left": Transform3D, "Right": Transform3D}, "rifle_in_right_fist": Transform3D, "scale": float}.
 ## The fists are in hold space and have no scale. The rifle's own scale is "scale".
-static func placement(arm_scale: float) -> Dictionary:
+## kick is 0 to 1 (FT27D): 0 is the plain hold, 1 is the top of the shot's kick. Both hands move with the rifle.
+static func placement(arm_scale: float, kick: float = 0.0) -> Dictionary:
 	var k := clampf(arm_scale, 0.3, 1.5)
+	var w := clampf(kick, 0.0, 1.0)
 	var s := RIFLE_SCALE * k
-	var turn := Basis(Vector3.UP, deg_to_rad(YAW_DEG)) * Basis(Vector3.RIGHT, deg_to_rad(PITCH_DEG))
+	var turn := Basis(Vector3.UP, deg_to_rad(YAW_DEG)) * Basis(Vector3.RIGHT, deg_to_rad(PITCH_DEG + KICK_PITCH_DEG * w))
 	var right_rifle := Transform3D(RIGHT_GRIP_BASIS, RIGHT_GRIP_ORIGIN * s)
 	var left_origin := RIGHT_GRIP_ORIGIN.lerp(LEFT_GRIP_ORIGIN, LEFT_HAND_ALONG)
 	var left_rifle := Transform3D(LEFT_GRIP_BASIS, left_origin * s)
 	var rifle := Transform3D(turn, Vector3.ZERO)
-	var right_fist := Transform3D(rifle.basis * right_rifle.basis, RIGHT_FIST * k)
+	var right_fist := Transform3D(rifle.basis * right_rifle.basis, RIGHT_FIST * k + Vector3(0.0, 0.0, KICK_BACK_M * k * w))
 	rifle.origin = right_fist.origin - rifle.basis * right_rifle.origin
 	var left_fist := Transform3D(rifle.basis * left_rifle.basis, rifle.origin + rifle.basis * left_rifle.origin)
 	return {
