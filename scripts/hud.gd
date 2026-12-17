@@ -723,6 +723,20 @@ func start_warm_up() -> bool:
 	return true
 
 
+## Loads another picker map from the title menu. The new map boots fresh and opens its own title menu.
+func switch_map(map_id: String) -> bool:
+	if _main_menu == null or not _main_menu.is_open():
+		return false
+	if not MapCatalog.has(map_id) or map_id == _main_menu.current_map_id():
+		return false
+	var path := MapCatalog.scene_path(map_id)
+	if not ResourceLoader.exists(path):
+		return false
+	get_tree().paused = false
+	get_tree().change_scene_to_file(path)
+	return true
+
+
 func go_to_main_menu() -> bool:
 	if _warm_up != null and _warm_up.is_active():
 		_warm_up.leave()
@@ -786,6 +800,8 @@ func _ensure_main_menu() -> void:
 	_main_menu.kit_tree_requested.connect(_on_menu_kit)
 	if not _main_menu.warm_up_requested.is_connected(start_warm_up):
 		_main_menu.warm_up_requested.connect(start_warm_up)
+	if not _main_menu.map_change_requested.is_connected(switch_map):
+		_main_menu.map_change_requested.connect(switch_map)
 	if _picker != null:
 		_picker.startup_gate = Callable(_main_menu, "wants_startup")
 

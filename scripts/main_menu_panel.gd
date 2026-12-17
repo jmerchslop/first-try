@@ -7,6 +7,7 @@ signal play_requested
 signal settings_requested
 signal kit_tree_requested
 signal warm_up_requested
+signal map_change_requested(map_id: String)
 
 const SHADE_WIDTH := 0.42
 const ORBIT_DISTANCE_M := 42.0
@@ -27,6 +28,7 @@ var _title_column: Control
 var _characters_view: Control
 var _subtitle: Label
 var _play: Button
+var _map: Button
 var _characters: Button
 var _kit: Button
 var _warm_up: Button
@@ -108,6 +110,7 @@ func show_title() -> void:
 	if _characters_view != null:
 		_characters_view.visible = false
 	_refresh_subtitle()
+	_refresh_map_button()
 	if _kit != null and _player != null:
 		_kit.visible = _player.progression_enabled()
 	if _play != null:
@@ -139,6 +142,29 @@ func select_character(id: String) -> void:
 
 func play_button() -> Button:
 	return _play
+
+
+func map_button() -> Button:
+	return _map
+
+
+## The map this menu sits on ("" on a scene that is not a picker map, like the test arena).
+func current_map_id() -> String:
+	if _player == null or _player.get_parent() == null:
+		return ""
+	return MapCatalog.id_for_scene(_player.get_parent().scene_file_path)
+
+
+func map_text() -> String:
+	return _map.text if _map != null else ""
+
+
+## MAP button: ask the HUD to load the next map in picker order.
+func cycle_map() -> void:
+	var current := current_map_id()
+	if current == "":
+		return
+	map_change_requested.emit(MapCatalog.next_id(current))
 
 
 func characters_button() -> Button:
@@ -223,6 +249,9 @@ func _build_ui() -> void:
 	_title_column.add_child(_subtitle)
 	_play = _menu_button("PLAY RUN")
 	_play.pressed.connect(func() -> void: play_requested.emit())
+	_map = _menu_button("MAP")
+	_map.name = "MapButton"
+	_map.pressed.connect(cycle_map)
 	_characters = _menu_button("CHARACTERS")
 	_characters.pressed.connect(show_characters)
 	_kit = _menu_button("KIT & TREE")
@@ -236,6 +265,7 @@ func _build_ui() -> void:
 	_quit = _menu_button("QUIT")
 	_quit.pressed.connect(_on_quit)
 	_title_column.add_child(_play)
+	_title_column.add_child(_map)
 	_title_column.add_child(_characters)
 	_title_column.add_child(_kit)
 	_title_column.add_child(_warm_up)
@@ -243,6 +273,7 @@ func _build_ui() -> void:
 	_title_column.add_child(_quit)
 	_build_characters()
 	_refresh_subtitle()
+	_refresh_map_button()
 
 
 func _build_characters() -> void:
@@ -344,6 +375,18 @@ func _refresh_subtitle() -> void:
 		return
 	var id := _player.character_id if _player != null else CharacterRoster.DEFAULT_ID
 	_subtitle.text = "CHARACTER: %s" % str(CharacterRoster.get_character(id)["display_name"])
+
+
+func _refresh_map_button() -> void:
+	if _map == null:
+		return
+	var current := current_map_id()
+	_map.visible = current != ""
+	if current == "":
+		return
+	var next := MapCatalog.next_id(current)
+	_map.text = "MAP: %s   >" % MapCatalog.display_name(current)
+	_map.tooltip_text = "Click to switch to %s." % MapCatalog.display_name(next)
 
 
 func _on_quit() -> void:
