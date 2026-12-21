@@ -1,0 +1,59 @@
+{
+  "name": "first-try",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "$className": "ReplicatedStorage",
+      "Shared": {
+        "$path": "src/shared"
+      },
+      "Remotes": {
+        "$className": "Folder",
+        "GetState": { "$className": "RemoteFunction" },
+        "EquipTrick": { "$className": "RemoteFunction" },
+        "EquipSkin": { "$className": "RemoteFunction" },
+        "TradeOffer": { "$className": "RemoteFunction" },
+        "TradeCommit": { "$className": "RemoteFunction" },
+        "WheelSpin": { "$className": "RemoteFunction" },
+        "PassClaim": { "$className": "RemoteFunction" },
+        "ShopBuy": { "$className": "RemoteFunction" },
+        "StudioGrant": { "$className": "RemoteFunction" }
+      }
+    },
+    "ServerScriptService": {
+      "$className": "ServerScriptService",
+      "Server": {
+        "$path": "src/server"
+      }
+    },
+    "StarterPlayer": {
+      "$className": "StarterPlayer",
+      "StarterPlayerScripts": {
+        "$className": "StarterPlayerScripts",
+        "Client": {
+          "$path": "src/client"
+        }
+      }
+    },
+    "Workspace": {
+      "$className": "Workspace",
+      "Baseplate": {
+        "$className": "Part",
+        "$properties": {
+          "Anchored": true,
+          "Size": [128, 1, 128],
+          "Position": [0, -0.5, 0],
+          "Color": [0.23, 0.27, 0.32]
+        }
+      }
+    },
+    "Lighting": {
+      "$className": "Lighting",
+      "$properties": {
+        "ClockTime": 14.5,
+        "Brightness": 2,
+        "GlobalShadows": true
+      }
+    }
+  }
+}

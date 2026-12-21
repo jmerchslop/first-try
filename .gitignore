@@ -19,3 +19,9 @@ mono_crash.*.json
 .DS_Store
 *~
 *.tmp
+
+# Rojo / analyzer output
+sourcemap.json
+*.rbxl
+*.rbxlx
+*.rbxm
