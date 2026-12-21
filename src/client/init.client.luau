@@ -4,16 +4,20 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Catalog = require(Shared:WaitForChild("Catalog"))
+local PlaytestConfig = require(Shared:WaitForChild("PlaytestConfig"))
 local SelectBoard = require(Shared:WaitForChild("SelectBoard"))
 local Skins = require(Shared:WaitForChild("Skins"))
 
 local SelectUi = require(script.Parent.SelectUi)
 local ThirdPersonTrick = require(script.Parent.ThirdPersonTrick)
 local TurntableModal = require(script.Parent.TurntableModal)
+local UiArt = require(script.Parent.UiArt)
+local WheelPanel = require(script.Parent.WheelPanel)
 
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local player = Players.LocalPlayer
@@ -24,6 +28,7 @@ local ownedSkins = {}
 local snapshot = nil
 local page = "tricks"
 local view = nil
+local wheelView = nil
 
 local function remember(state)
 	snapshot = state
@@ -101,7 +106,7 @@ local function itemsFor(which)
 end
 
 local screen = Instance.new("ScreenGui")
-screen.Name = "FirstTrySlice39"
+screen.Name = "FirstTry"
 screen.ResetOnSpawn = false
 screen.IgnoreGuiInset = true
 screen.Parent = playerGui
@@ -131,6 +136,19 @@ host.Position = UDim2.fromOffset(24, 72)
 host.Size = UDim2.new(1, -360, 1, -96)
 host.Parent = shell
 
+local pageHeader = Instance.new("Frame")
+pageHeader.Name = "PageHeader"
+pageHeader.BackgroundTransparency = 1
+pageHeader.Size = UDim2.fromScale(1, 0)
+pageHeader.Parent = host
+
+local board = Instance.new("Frame")
+board.Name = "Board"
+board.BackgroundTransparency = 1
+board.Position = UDim2.fromOffset(0, 0)
+board.Size = UDim2.fromScale(1, 1)
+board.Parent = host
+
 local side = Instance.new("Frame")
 side.Name = "Stage"
 side.BackgroundColor3 = Color3.fromRGB(18, 22, 28)
@@ -142,9 +160,17 @@ local sideCorner = Instance.new("UICorner")
 sideCorner.CornerRadius = UDim.new(0, 12)
 sideCorner.Parent = side
 
+local hud = Instance.new("Frame")
+hud.Name = "Hud"
+hud.BackgroundTransparency = 1
+hud.Position = UDim2.fromOffset(8, 8)
+hud.Size = UDim2.new(1, -16, 0, 40)
+hud.Parent = side
+UiArt.row(hud, { "Icon2xLikes", "IconExtraTry", "IconSpinShard", "IconSpinToken" }, 36)
+
 local status = Instance.new("TextLabel")
 status.BackgroundTransparency = 1
-status.Position = UDim2.fromOffset(12, 12)
+status.Position = UDim2.fromOffset(12, 56)
 status.Size = UDim2.new(1, -24, 0, 80)
 status.Font = Enum.Font.Gotham
 status.TextSize = 14
@@ -166,10 +192,11 @@ local function paintStatus()
 		return
 	end
 	status.Text = string.format(
-		"Shards %d\nWheel tokens %d\nPass Lv %d%s\nStore tier %s\nSniper %s\nPlayer %s",
+		"Shards %d\nSpin tokens %d\nPass Lv %d  XP %d%s\nStore tier %s\nSniper %s\nPlayer %s",
 		snapshot.shards,
 		snapshot.wheelTokens,
 		snapshot.passLevel,
+		snapshot.passXp or 0,
 		if snapshot.premium then " premium" else "",
 		if snapshot.storeTier then "on" else "off",
 		snapshot.sniperSkin,
@@ -220,6 +247,32 @@ local function showPage(which)
 		view.root:Destroy()
 		view = nil
 	end
+	if wheelView ~= nil then
+		wheelView.destroy()
+		wheelView = nil
+	end
+	pageHeader:ClearAllChildren()
+	local headerHeight = 0
+	if which == "pass" then
+		headerHeight = 132
+		UiArt.banner(pageHeader, "BannerFrostAndIron", 640, 88)
+		local icons = UiArt.row(pageHeader, { "Icon2xLikes", "IconExtraTry", "IconSpinToken" }, 32)
+		icons.Position = UDim2.fromOffset(0, 96)
+	elseif which == "shop" then
+		headerHeight = 40
+		UiArt.row(pageHeader, { "Icon2xLikes", "IconExtraTry", "IconSpinShard", "IconSpinToken" }, 32)
+	elseif which == "locker" then
+		headerHeight = 40
+		UiArt.row(pageHeader, { "Icon2xLikes", "IconExtraTry", "IconSpinShard" }, 32)
+	elseif which == "wheel" then
+		board.Position = UDim2.fromOffset(0, 0)
+		board.Size = UDim2.fromScale(1, 1)
+		wheelView = WheelPanel.mount(board)
+		return
+	end
+	pageHeader.Size = UDim2.new(1, 0, 0, headerHeight)
+	board.Position = UDim2.fromOffset(0, headerHeight)
+	board.Size = UDim2.new(1, 0, 1, -headerHeight)
 	local titles = {
 		tricks = "TRICK LOADOUT",
 		sniper = "SNIPER SKINS",
@@ -229,7 +282,7 @@ local function showPage(which)
 		pass = "FROST & IRON",
 		trade = "TRADE",
 	}
-	view = SelectUi.mount(host, {
+	view = SelectUi.mount(board, {
 		title = titles[which] or "SELECT",
 		items = itemsFor(which),
 		owns = ownsItem,
@@ -290,6 +343,7 @@ local tabNames = {
 	{ "shop", "SHOP" },
 	{ "pass", "PASS" },
 	{ "trade", "TRADE" },
+	{ "wheel", "WHEEL" },
 }
 
 for _, spec in tabNames do
@@ -344,11 +398,12 @@ local function grantButton(label, kind, amount)
 	end)
 end
 
-grantButton("STUDIO +500 SHARDS", "shards", 500)
-grantButton("STUDIO WHEEL TOKEN", "token", 1)
-grantButton("STUDIO PASS LV 20", "pass", 20)
-grantButton("STUDIO PREMIUM", "premium", 0)
-grantButton("STUDIO STORE TIER", "store", 0)
+grants.Visible = PlaytestConfig.grantsEnabled(RunService:IsStudio())
+grantButton("+5 SPIN TOKENS", "spin_tokens", 0)
+grantButton("+25,000 PASS XP", "pass_xp", 0)
+grantButton("UNLOCK PREMIUM PASS", "premium", 0)
+grantButton("STORE TIER", "store", 0)
+grantButton("TRADE WITH BOT", "trade_bot", 0)
 
 local spin = Instance.new("TextButton")
 spin.Size = UDim2.new(1, 0, 0, 28)
@@ -385,6 +440,36 @@ local first = Catalog.get("frontflip")
 if first ~= nil then
 	ThirdPersonTrick.pose(rig, first, 0.2, propFolder)
 end
+
+local title = Instance.new("Frame")
+title.Name = "Title"
+title.Size = UDim2.fromScale(1, 1)
+title.BackgroundColor3 = Color3.fromRGB(8, 10, 14)
+title.BorderSizePixel = 0
+title.ZIndex = 30
+title.Parent = screen
+local logo = UiArt.banner(title, "LogoFirstTry", 720, 405)
+logo.AnchorPoint = Vector2.new(0.5, 0.5)
+logo.Position = UDim2.fromScale(0.5, 0.42)
+logo.ZIndex = 31
+local play = Instance.new("TextButton")
+play.Name = "Play"
+play.AnchorPoint = Vector2.new(0.5, 0.5)
+play.Position = UDim2.fromScale(0.5, 0.78)
+play.Size = UDim2.fromOffset(220, 52)
+play.BackgroundColor3 = Color3.fromRGB(240, 186, 64)
+play.Text = "PLAY"
+play.Font = Enum.Font.GothamBold
+play.TextSize = 22
+play.TextColor3 = Color3.fromRGB(20, 16, 8)
+play.ZIndex = 31
+play.Parent = title
+local playCorner = Instance.new("UICorner")
+playCorner.CornerRadius = UDim.new(0, 10)
+playCorner.Parent = play
+play.MouseButton1Click:Connect(function()
+	title:Destroy()
+end)
 
 -- Keep SelectBoard referenced so the locker sort stays the shared one.
 local _sorted = SelectBoard.filters()

@@ -8,6 +8,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local PropLoader = require(Shared:WaitForChild("PropLoader"))
 local PropLayout = require(Shared:WaitForChild("PropLayout"))
 local PropRecipes = require(Shared:WaitForChild("PropRecipes"))
+local TrickMotion = require(Shared:WaitForChild("TrickMotion"))
 
 local GripRig = {}
 
@@ -153,6 +154,30 @@ function GripRig.build(trick, parent)
 	weld.Part1 = model:FindFirstChildWhichIsA("BasePart") or root
 	weld.Parent = root
 	model.Parent = parent
+	local juggle = TrickMotion.jugglePoints(trick.id, 0.35)
+	if juggle ~= nil then
+		model:PivotTo(CFrame.new(juggle[1][1], juggle[1][2], juggle[1][3]))
+		for index = 2, #juggle do
+			local clone = model:Clone()
+			clone.Name = trick.id .. "_ball" .. tostring(index)
+			clone:PivotTo(CFrame.new(juggle[index][1], juggle[index][2], juggle[index][3]))
+			clone.Parent = parent
+		end
+	end
+	local bills = TrickMotion.billPoints(trick.id, 0.35)
+	if bills ~= nil then
+		for index, bill in bills do
+			local note = Instance.new("Part")
+			note.Name = "Bill" .. tostring(index)
+			note.Size = Vector3.new(0.22, 0.01, 0.12)
+			note.Color = Color3.fromRGB(70, 160, 80)
+			note.Material = Enum.Material.SmoothPlastic
+			note.Anchored = true
+			note.CanCollide = false
+			note.CFrame = CFrame.new(bill[1], bill[2], bill[3])
+			note.Parent = parent
+		end
+	end
 	local sniper = GripRig.sniperPart(layout)
 	sniper.Parent = parent
 	return {

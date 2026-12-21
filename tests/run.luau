@@ -1,4 +1,5 @@
 local boot = require("./boot")
-local spec = require("./slice39_spec")
-local passed = spec(boot)
-print("slice 39 specs " .. tostring(passed))
+local slice39 = require("./slice39_spec")
+local slice40 = require("./slice40_spec")
+local passed = slice39(boot) + slice40(boot)
+print("specs " .. tostring(passed))

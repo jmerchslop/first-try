@@ -52,4 +52,35 @@ function TrickMotion.forwardBend(solve: { bend: Vec.V }): number
 	return solve.bend[1]
 end
 
+function TrickMotion.jugglePoints(id: string, alpha: number): { Vec.V }?
+	if id ~= "three_ball_juggle" and id ~= "snowball_juggle" then
+		return nil
+	end
+	local points = {}
+	for index = 0, 2 do
+		local t = alpha * math.pi * 2 + index * (math.pi * 2 / 3)
+		table.insert(points, {
+			0.92 + math.sin(t) * 0.05,
+			1.18 + math.sin(t * 2) * 0.05,
+			math.sin(t) * math.cos(t) * 0.16,
+		})
+	end
+	return points
+end
+
+function TrickMotion.billPoints(id: string, alpha: number): { Vec.V }?
+	if id ~= "money_gun_rain" then
+		return nil
+	end
+	local bills = {}
+	for index = 1, 5 do
+		table.insert(bills, {
+			1.15 + index * 0.16 + alpha * 0.15,
+			1.12 + math.sin(alpha * math.pi + index) * 0.05,
+			-0.16 + (index - 3) * 0.04,
+		})
+	end
+	return bills
+end
+
 return TrickMotion

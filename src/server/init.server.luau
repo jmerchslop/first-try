@@ -10,6 +10,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local BattlePass = require(Shared:WaitForChild("BattlePass"))
 local Catalog = require(Shared:WaitForChild("Catalog"))
 local Equip = require(Shared:WaitForChild("Equip"))
+local PlaytestConfig = require(Shared:WaitForChild("PlaytestConfig"))
 local Profile = require(Shared:WaitForChild("Profile"))
 local Shop = require(Shared:WaitForChild("Shop"))
 local TradeSession = require(Shared:WaitForChild("TradeSession"))
@@ -127,26 +128,14 @@ Remotes.ShopBuy.OnServerInvoke = function(player, itemId)
 end
 
 Remotes.StudioGrant.OnServerInvoke = function(player, kind, amount)
-	if not RunService:IsStudio() then
-		return { ok = false, reason = "studio_only" }
-	end
 	if typeof(kind) ~= "string" then
 		return { ok = false, reason = "bad_request" }
 	end
+	if not PlaytestConfig.grantsEnabled(RunService:IsStudio()) then
+		return { ok = false, reason = "disabled" }
+	end
 	local profile = dataFor(player)
-	if kind == "shards" then
-		local grant = if typeof(amount) == "number" then math.clamp(amount, 0, 100000) else 500
-		profile.shards += grant
-	elseif kind == "token" then
-		profile.wheelTokens += 1
-	elseif kind == "pass" then
-		local level = if typeof(amount) == "number" then math.clamp(math.floor(amount), 0, 20) else 20
-		profile.passLevel = level
-	elseif kind == "premium" then
-		profile.premium = true
-	elseif kind == "store" then
-		profile.storeTier = true
-	elseif kind == "partner" then
+	if kind == "partner" then
 		if typeof(amount) ~= "string" then
 			return { ok = false, reason = "bad_request" }
 		end
@@ -157,10 +146,14 @@ Remotes.StudioGrant.OnServerInvoke = function(player, kind, amount)
 		local partner = partnerFor(player)
 		partner.ownedTricks[amount] = true
 		TradeSession.offer(sessionFor(player), "b", amount, partner)
-	else
-		return { ok = false, reason = "unknown" }
+		return pack(profile, true, "partner", amount)
 	end
-	return pack(profile, true, kind)
+	local numeric = if typeof(amount) == "number" then amount else nil
+	local ok, reason, detail = PlaytestConfig.grant(profile, kind, RunService:IsStudio(), nil, numeric, partnerFor(player))
+	if ok and kind == "trade_bot" and detail ~= nil then
+		TradeSession.offer(sessionFor(player), "b", detail, partnerFor(player))
+	end
+	return pack(profile, ok, reason, detail)
 end
 
 Players.PlayerRemoving:Connect(function(player)
