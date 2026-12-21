@@ -116,10 +116,10 @@ local ROWS: { Row } = {
 	row("dice_roll", "Dice Roll", 0.75, "1H", "first", "starter", "Rattle two dice and spill them forward."),
 	row("pen_spin", "Pen Spin", 0.85, "1H", "first", "starter", "Walk a pen around the thumb and catch it."),
 	row("tea_pour", "Tea Pour", 1.10, "2H", "first", "starter", "Pour from the pot into a steady cup."),
-	row("three_ball_juggle", "3-Ball Juggle", 1.25, "2H", "front34", "starter", "Keep three balls in a clean cascade."),
+	row("three_ball_juggle", "3-Ball Juggle", 1.25, "2H", "first", "starter", "Juggle three balls in a figure-eight in front of the camera."),
 	row("hat_tip", "Hat Tip", 0.65, "1H", "front34", "starter", "Pinch the brim and tip the hat."),
 	row("hot_cocoa_toast", "Hot Cocoa Toast", 0.90, "1H", "first", "winter_wheel_1", "Raise a steaming cocoa mug for a winter toast."),
-	row("snowball_juggle", "Snowball Juggle", 1.20, "2H", "front34", "winter_wheel_1", "Juggle three packed snowballs in front of the chest."),
+	row("snowball_juggle", "Snowball Juggle", 1.20, "2H", "first", "winter_wheel_1", "Juggle three snowballs in a first-person arc."),
 	row("ice_sculpture_carve", "Ice Sculpture Carve", 1.40, "2H", "first", "winter_wheel_1", "Chip a mini ice sculpture with a chisel."),
 	row("snowboard_360", "Snowboard 360", 1.15, "2H", "side34", "winter_wheel_1", "Snap the board and spin a full 360."),
 	row("blizzard_guitar_shred", "Blizzard Guitar Shred", 1.30, "2H", "front34", "winter_wheel_1", "Shred a frosted electric guitar in the snow."),
@@ -132,7 +132,7 @@ local ROWS: { Row } = {
 	row("balloon_animal", "Balloon Animal", 1.35, "2H", "first", "direct_shop", "Twist a bright balloon into a dog."),
 	row("dj_scratch", "DJ Scratch", 1.00, "2H", "first", "direct_shop", "Scratch a mini turntable with both hands."),
 	row("nunchuck_spin", "Nunchuck Spin", 1.20, "2H", "front34", "direct_shop", "Swing a nunchuck through a figure-eight."),
-	row("money_gun_rain", "Money Gun Rain", 0.85, "1H", "first", "direct_shop", "Spray a red cash blaster and rain bills."),
+	row("money_gun_rain", "Money Gun Rain", 0.85, "1H", "front34", "direct_shop", "Rain bills from a cash blaster on a front three-quarter killcam."),
 }
 
 function Catalog.likesFor(duration: number, hands: string): number

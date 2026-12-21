@@ -119,7 +119,7 @@ local function run(boot)
 	}
 	local cameras = {
 		hot_cocoa_toast = "first",
-		snowball_juggle = "front34",
+		snowball_juggle = "first",
 		ice_sculpture_carve = "first",
 		snowboard_360 = "side34",
 		blizzard_guitar_shred = "front34",
@@ -132,7 +132,7 @@ local function run(boot)
 		balloon_animal = "first",
 		dj_scratch = "first",
 		nunchuck_spin = "front34",
-		money_gun_rain = "first",
+		money_gun_rain = "front34",
 	}
 
 	local seen = {}
